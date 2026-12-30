@@ -1,272 +1,162 @@
-name: Build and Deploy
-on: [ push, pull_request ]
+# Letak di: .github/workflows/cs16-satu-apk.yml
+# Jalankan: tab Actions -> "CS16 satu APK" -> Run workflow
+name: CS16 satu APK
+on: workflow_dispatch
 
-concurrency:
-  group: continuous
-  cancel-in-progress: true
+env:
+  SDL_VERSION: 2.32.10
+  FFMPEG_VERSION: '9.0'
+  GH_CPU_OS: android
+  GH_CPU_ARCH: multiarch
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
 
 jobs:
-  android:
-    name: Android
+  build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout sources
+      - name: Checkout Xash3D FWGS
         uses: actions/checkout@v5
         with:
-          fetch-depth: 1
+          repository: FWGS/xash3d-fwgs
           submodules: recursive
-      - name: Fetch YaPB history
-        run: git -C 3rdparty/yapb fetch --unshallow origin
-      - name: Install dependencies
-        run: |
-          sudo dpkg --add-architecture i386
-          sudo apt-get update
-          sudo apt-get install ccache
-      - name: Setup Java
-        uses: actions/setup-java@v6
-        with:
-          java-version: 21
-          distribution: 'temurin'
-          cache: gradle
-      - name: Setup compilation cache
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/ccache
-          key: Android-ccache-${{ github.sha }}
-          restore-keys: |
-            Android-ccache-${{ github.ref_name }}
-            Android-ccache-
-      - name: Build and Sign APK
-        env:
-          KEYSTORE_FILE_PATH: ${{ github.workspace }}/signingkey.jks
-          KEYSTORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          if [[ -n "${{ secrets.SIGNING_KEY }}" ]]; then
-            echo "${{ secrets.SIGNING_KEY }}" | base64 --decode > ${{ env.KEYSTORE_FILE_PATH }}
-            ./gradlew assembleGitContinuous
-            mv app/build/outputs/apk/git/continuous/app-git-continuous.apk CS16Client-Android.apk
-          else
-            ./gradlew assembleGitDebug
-            mv app/build/outputs/apk/git/debug/app-git-debug.apk CS16Client-Android.apk
-          fi
-        working-directory: android
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: Android
-          path: android/CS16Client-Android.apk
-  psvita:
-    name: PS Vita
-    runs-on: ubuntu-latest
-    env:
-      VITASDK: ${{ github.workspace }}/vitasdk
-    steps:
-      - name: Checkout sources
+
+      - name: Checkout Csdroid (Free)
         uses: actions/checkout@v5
         with:
-          fetch-depth: 1
+          repository: adamseg83-dev/Csdroid
+          ref: Free
+          path: csdroid
           submodules: recursive
-      - name: Install dependencies
+
+      - name: Pulihkan cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            .ccache
+          key: cs16-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: cs16-
+
+      - name: Tambah launcher CS
         run: |
-          sudo apt-get update
-          sudo apt-get install libatomic1 libgcc-s1 \
-            libstdc++6 gcc-multilib g++-multilib \
-            ninja-build libfontconfig-dev ccache
-      - name: Setup VitaSDK cache
-        id: cache-vitasdk
-        uses: actions/cache@v6
-        with:
-          path: ${{ env.VITASDK }}
-          key: VitaSDK-cache-${{ hashFiles('scripts/psvita_sdk.sh') }}
-          restore-keys: |
-            VitaSDK-cache-${{ github.ref_name }}
-            VitaSDK-cache-
-      - name: Setup VitaSDK
-        if: steps.cache-vitasdk.outputs.cache-hit != 'true'
+          python3 - <<'PY'
+          from pathlib import Path
+          main = Path('android/app/src/main')
+
+          (main / 'java/su/xash/engine/CsLauncher.java').write_text('''package su.xash.engine;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Environment;
+          import android.widget.Toast;
+
+          import java.io.File;
+
+          import su.xash.engine.util.Prefs;
+
+          public class CsLauncher extends Activity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  boolean allowed = true;
+                  if (Build.VERSION.SDK_INT >= 30)
+                      allowed = Environment.isExternalStorageManager();
+                  else if (Build.VERSION.SDK_INT >= 23)
+                      allowed = checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                              == PackageManager.PERMISSION_GRANTED;
+
+                  File base = Prefs.getGamePath(this);
+                  boolean data = new File(base, "cstrike/liblist.gam").exists()
+                          && new File(base, "valve").isDirectory();
+
+                  if (!allowed || !data) {
+                      // Skrin asal Xash: minta permission / pilih folder game
+                      Toast.makeText(this, "Benarkan akses fail, dan letak valve + cstrike dalam "
+                              + base, Toast.LENGTH_LONG).show();
+                      startActivity(new Intent(this, MainActivity.class));
+                  } else {
+                      startActivity(new Intent(this, XashActivity.class)
+                              .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                              .putExtra("gamedir", "cstrike")
+                              .putExtra("gamelibdir", getApplicationInfo().nativeLibraryDir)
+                              .putExtra("argv", "-log -dll @yapb")
+                              .putExtra("package", getPackageName()));
+                  }
+                  finish();
+              }
+          }
+          ''')
+
+          manifest = main / 'AndroidManifest.xml'
+          text = manifest.read_text()
+          start = text.index('<activity\n\t\t\tandroid:name=".MainActivity"')
+          end = text.index('</activity>', start) + len('</activity>')
+          launcher = '''<activity android:name=".CsLauncher" android:exported="true">
+          <intent-filter>
+          <action android:name="android.intent.action.MAIN" />
+          <category android:name="android.intent.category.LAUNCHER" />
+          </intent-filter>
+          </activity>
+          <activity android:name=".MainActivity" android:exported="false" />'''
+          text = text[:start] + launcher + text[end:]
+          text = text.replace('android:label="@string/app_name"', 'android:label="CS 1.6"', 1)
+          manifest.write_text(text)
+          PY
+
+      - name: Sediakan SDK, NDK, SDL
+        run: bash scripts/gha/deps_android.sh
+
+      - name: Build Xash3D
         run: |
-          scripts/psvita_sdk.sh
-      - name: Setup compilation cache
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/ccache
-          key: PSVita-ccache-${{ github.sha }}
-          restore-keys: |
-            PSVita-ccache-${{ github.ref_name }}
-            PSVita-ccache-
-      - name: Configure CMake
+          export JAVA_HOME=$GITHUB_WORKSPACE/java ANDROID_HOME=$GITHUB_WORKSPACE/sdk
+          unset ANDROID_SDK_ROOT
+          cd android && ./gradlew assembleDebug --no-daemon --build-cache
+
+      - name: Build CS16Client
         run: |
-          echo "${{ env.VITASDK }}/bin" >> $GITHUB_PATH
-          cmake --preset "psvita-release" \
-          -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-      - name: Generate configuration files
-        working-directory: build
-        run: ${{ github.workspace }}/scripts/psvita_generate_configs.sh
-      - name: Build and Package
-        working-directory: build
+          git -C csdroid/3rdparty/yapb fetch --unshallow origin
+          sudo apt-get update && sudo apt-get install -y ccache
+          export CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          export JAVA_HOME=$GITHUB_WORKSPACE/java ANDROID_HOME=$GITHUB_WORKSPACE/sdk
+          unset ANDROID_SDK_ROOT
+          cd csdroid/android && ./gradlew assembleGitDebug --no-daemon --build-cache
+
+      - name: Gabung jadi satu APK
         run: |
-          cmake --build . --parallel $(nproc)
-          cpack --config CPackConfig.cmake
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v7
+          cp android/app/build/outputs/apk/debug/*.apk merged.apk
+          mkdir cs
+          unzip -q csdroid/android/app/build/outputs/apk/git/debug/*.apk 'lib/*' 'assets/*' -d cs
+          # kekalkan libc++ milik engine kalau dia dah ada
+          for f in cs/lib/*/libc++_shared.so; do
+            [ -e "$f" ] || continue
+            if unzip -l merged.apk "${f#cs/}" > /dev/null; then rm "$f"; fi
+          done
+          # libmenu & libclient versi CS sengaja ganti yang asal
+          (cd cs && zip -q -r ../merged.apk lib assets)
+          zip -q -d merged.apk 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.MF' || true
+          TOOLS=$GITHUB_WORKSPACE/sdk/build-tools/36.0.0
+          $TOOLS/zipalign -f -p 4 merged.apk CS16-satu.apk
+          JAVA_HOME=$GITHUB_WORKSPACE/java $TOOLS/apksigner sign \
+            --ks android/debug.keystore --ks-pass pass:android \
+            --ks-key-alias androiddebugkey CS16-satu.apk
+
+      - uses: actions/upload-artifact@v7
         with:
-          name: PSVita
-          path: build/*.zip
-  windows:
-    name: Windows
-    runs-on: windows-latest
-    env:
-      SCCACHE_DIR: ${{ github.workspace }}/.sccache
-    strategy:
-      matrix:
-        arch: [ 'x86', 'amd64' ]
-      fail-fast: false
-    steps:
-      - name: Checkout sources
-        uses: actions/checkout@v5
+          name: CS16-satu-apk
+          path: CS16-satu.apk
+
+      - name: Simpan cache
+        if: always()
+        uses: actions/cache/save@v6
         with:
-          fetch-depth: 1
-          submodules: recursive
-      - name: Fetch YaPB history
-        run: git -C 3rdparty/yapb fetch --unshallow origin
-      - name: Setup Visual Studio
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: ${{ matrix.arch }}
-      - name: Setup YY-Thunks
-        if: matrix.arch == 'x86'
-        run: bash scripts/setup_yy_thunks.sh
-      - name: Setup compilation cache
-        uses: actions/cache@v6
-        with:
-          path: ${{ env.SCCACHE_DIR }}
-          key: sccache-${{ runner.os }}-${{ matrix.arch }}-${{ github.sha }}
-          restore-keys: |
-            sccache-${{ runner.os }}-${{ matrix.arch }}-${{ github.ref_name }}
-            sccache-${{ runner.os }}-${{ matrix.arch }}-
-      - name: Setup sccache
-        uses: mozilla-actions/sccache-action@v0.0.11
-      - name: Configure
-        run: cmake -DCMAKE_POLICY_DEFAULT_CMP0141=NEW --preset "win32-ci-${{ matrix.arch }}"
-      - name: Build and Package
-        run: |
-          cmake --build .
-          cpack --config CPackConfig.cmake
-        working-directory: build
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: ${{ runner.os }}-${{ matrix.arch }}
-          path: build/*.zip
-  linux:
-    name: Linux
-    runs-on: ubuntu-22.04 # Keep compatibility with older GLIBC versions
-    strategy:
-      matrix:
-        arch: [ 'i386', 'amd64' ]
-      fail-fast: false
-    steps:
-      - name: Checkout sources
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 1
-          submodules: recursive
-      - name: Fetch YaPB history
-        run: git -C 3rdparty/yapb fetch --unshallow origin
-      - name: Install dependencies
-        run: |
-          sudo dpkg --add-architecture i386
-          sudo apt-get update
-          sudo apt-get install libatomic1:i386 libgcc-s1:i386 \
-            libstdc++6:i386 gcc-multilib g++-multilib \
-            ninja-build libfontconfig-dev:i386 libfontconfig-dev ccache
-      - name: Setup compilation cache
-        uses: hendrikmuhs/ccache-action@v1.2.24
-        with:
-          key: ${{ runner.os }}-${{ matrix.arch }}-ccache-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-${{ matrix.arch }}-ccache-${{ github.ref_name }}
-            ${{ runner.os }}-${{ matrix.arch }}-ccache-
-      - name: Configure
-        run: cmake --preset "linux-ci-${{ matrix.arch }}"
-      - name: Build and Package
-        run: |
-          cmake --build .
-          cpack --config CPackConfig.cmake
-        working-directory: build
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: ${{ runner.os }}-${{ matrix.arch }}
-          path: build/*.tar.gz
-  macos:
-    name: macOS
-    strategy:
-      matrix:
-        os: [ 'macos-15-intel', 'macos-latest' ]
-        arch: [ 'x86_64', 'arm64' ]
-        exclude:
-          - os: macos-15-intel
-            arch: arm64
-          - os: macos-latest
-            arch: x86_64
-      fail-fast: false
-    runs-on: ${{ matrix.os }}
-    steps:
-      - name: Checkout sources
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 1
-          submodules: recursive
-      - name: Fetch YaPB history
-        run: git -C 3rdparty/yapb fetch --unshallow origin
-      - name: Install dependencies
-        run: brew install cmake ninja fontconfig ccache
-      - name: Setup compilation cache
-        uses: hendrikmuhs/ccache-action@v1.2.24
-        with:
-          key: ${{ runner.os }}-${{ matrix.arch }}-ccache-${{ github.sha }}
-          restore-keys: |
-            ${{ runner.os }}-${{ matrix.arch }}-ccache-${{ github.ref_name }}
-            ${{ runner.os }}-${{ matrix.arch }}-ccache-
-      - name: Configure
-        run: cmake --preset "macos-ci-${{ matrix.arch }}"
-      - name: Build and Package
-        run: |
-          cmake --build .
-          cpack --config CPackConfig.cmake
-        working-directory: build
-      - name: Upload artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: ${{ runner.os }}-${{ matrix.arch }}
-          path: build/*.zip
-  release:
-    name: Release
-    runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main' && always()
-    needs: [ android, windows, linux, psvita, macos ]
-    steps:
-      - name: Fetch artifacts
-        uses: actions/download-artifact@v8
-        with:
-          merge-multiple: true
-      - name: Remove old release
-        run: |
-          TAG_NAME=${{ github.ref_name == 'main' && 'continuous' || format('continuous-{0}', github.ref_name) }}
-          echo "TAG_NAME=$TAG_NAME" >> $GITHUB_ENV
-          if gh release list --repo ${{ github.repository }} | grep -q -e "$TAG_NAME"; then
-            gh release delete "$TAG_NAME" --yes --cleanup-tag --repo ${{ github.repository }}
-          fi
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Upload new release
-        run: |
-          TAG_NAME=${{ github.ref_name == 'main' && 'continuous' || format('continuous-{0}', github.ref_name) }}
-          gh release create "$TAG_NAME" --title "CS16Client development build" \
-            --prerelease --generate-notes \
-            CS16Client-* --repo ${{ github.repository }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            .ccache
+          key: cs16-${{ github.run_id }}-${{ github.run_attempt }}
