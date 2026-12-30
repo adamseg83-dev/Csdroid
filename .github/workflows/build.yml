@@ -1,0 +1,164 @@
+# Letak di: .github/workflows/build.yml (branch main)
+# Jalankan: tab Actions -> "CS16 satu APK" -> Run workflow
+name: CS16 satu APK
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+env:
+  SDL_VERSION: 2.32.10
+  FFMPEG_VERSION: '9.0'
+  GH_CPU_OS: android
+  GH_CPU_ARCH: multiarch
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Xash3D FWGS
+        uses: actions/checkout@v5
+        with:
+          repository: FWGS/xash3d-fwgs
+          submodules: recursive
+
+      # Branch yang dipilih masa Run workflow, jadi code yang diubah turut dibuild
+      - name: Checkout Csdroid
+        uses: actions/checkout@v5
+        with:
+          path: csdroid
+          submodules: recursive
+
+      - name: Pulihkan cache
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            .ccache
+          key: cs16-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: cs16-
+
+      - name: Tambah launcher CS
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          main = Path('android/app/src/main')
+
+          (main / 'java/su/xash/engine/CsLauncher.java').write_text('''package su.xash.engine;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Environment;
+          import android.widget.Toast;
+
+          import java.io.File;
+
+          import su.xash.engine.util.Prefs;
+
+          public class CsLauncher extends Activity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+
+                  boolean allowed = true;
+                  if (Build.VERSION.SDK_INT >= 30)
+                      allowed = Environment.isExternalStorageManager();
+                  else if (Build.VERSION.SDK_INT >= 23)
+                      allowed = checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                              == PackageManager.PERMISSION_GRANTED;
+
+                  File base = Prefs.getGamePath(this);
+                  boolean data = new File(base, "cstrike/liblist.gam").exists()
+                          && new File(base, "valve").isDirectory();
+
+                  if (!allowed || !data) {
+                      // Skrin asal Xash: minta permission / pilih folder game
+                      Toast.makeText(this, "Benarkan akses fail, dan letak valve + cstrike dalam "
+                              + base, Toast.LENGTH_LONG).show();
+                      startActivity(new Intent(this, MainActivity.class));
+                  } else {
+                      startActivity(new Intent(this, XashActivity.class)
+                              .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                              .putExtra("gamedir", "cstrike")
+                              .putExtra("gamelibdir", getApplicationInfo().nativeLibraryDir)
+                              .putExtra("argv", "-log -dll @yapb")
+                              .putExtra("package", getPackageName()));
+                  }
+                  finish();
+              }
+          }
+          ''')
+
+          manifest = main / 'AndroidManifest.xml'
+          text = manifest.read_text()
+          start = text.index('<activity\n\t\t\tandroid:name=".MainActivity"')
+          end = text.index('</activity>', start) + len('</activity>')
+          launcher = '''<activity android:name=".CsLauncher" android:exported="true">
+          <intent-filter>
+          <action android:name="android.intent.action.MAIN" />
+          <category android:name="android.intent.category.LAUNCHER" />
+          </intent-filter>
+          </activity>
+          <activity android:name=".MainActivity" android:exported="false" />'''
+          text = text[:start] + launcher + text[end:]
+          text = text.replace('android:label="@string/app_name"', 'android:label="CS 1.6"', 1)
+          manifest.write_text(text)
+          PY
+
+      - name: Sediakan SDK, NDK, SDL
+        run: bash scripts/gha/deps_android.sh
+
+      - name: Build Xash3D
+        run: |
+          export JAVA_HOME=$GITHUB_WORKSPACE/java ANDROID_HOME=$GITHUB_WORKSPACE/sdk
+          unset ANDROID_SDK_ROOT
+          cd android && ./gradlew assembleDebug --no-daemon --build-cache
+
+      - name: Build CS16Client
+        run: |
+          git -C csdroid/3rdparty/yapb fetch --unshallow origin
+          sudo apt-get update && sudo apt-get install -y ccache
+          export CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          export JAVA_HOME=$GITHUB_WORKSPACE/java ANDROID_HOME=$GITHUB_WORKSPACE/sdk
+          unset ANDROID_SDK_ROOT
+          cd csdroid/android && ./gradlew assembleGitDebug --no-daemon --build-cache
+
+      - name: Gabung jadi satu APK
+        run: |
+          cp android/app/build/outputs/apk/debug/*.apk merged.apk
+          mkdir cs
+          unzip -q csdroid/android/app/build/outputs/apk/git/debug/*.apk 'lib/*' 'assets/*' -d cs
+          # kekalkan libc++ milik engine kalau dia dah ada
+          for f in cs/lib/*/libc++_shared.so; do
+            [ -e "$f" ] || continue
+            if unzip -l merged.apk "${f#cs/}" > /dev/null; then rm "$f"; fi
+          done
+          # libmenu & libclient versi CS sengaja ganti yang asal
+          (cd cs && zip -q -r ../merged.apk lib assets)
+          zip -q -d merged.apk 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.MF' || true
+          TOOLS=$GITHUB_WORKSPACE/sdk/build-tools/36.0.0
+          $TOOLS/zipalign -f -p 4 merged.apk CS16-satu.apk
+          JAVA_HOME=$GITHUB_WORKSPACE/java $TOOLS/apksigner sign \
+            --ks android/debug.keystore --ks-pass pass:android \
+            --ks-key-alias androiddebugkey CS16-satu.apk
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: CS16-satu-apk
+          path: CS16-satu.apk
+
+      - name: Simpan cache
+        if: always()
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            .ccache
+          key: cs16-${{ github.run_id }}-${{ github.run_attempt }}
