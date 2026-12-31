@@ -361,3 +361,94 @@ void CMenuPlay::Start()
 
 ADD_MENU( menu_play, CMenuPlay, UI_Play_Menu );
 ''')
+
+
+# ---- Bunnyhop (auto lompat, tiada slow, tambah laju) ----
+BOOST = '''
+		pmove->fuser2 = 0;
+		const float spd = sqrt( pmove->velocity[0] * pmove->velocity[0] + pmove->velocity[1] * pmove->velocity[1] );
+		if( spd > 100.0f && spd < pmove->maxspeed * 2.0f )
+		{
+			pmove->velocity[0] *= 1.08f;
+			pmove->velocity[1] *= 1.08f;
+		}'''
+
+# server
+patch('3rdparty/ReGameDLL_CS/regamedll/pm_shared/pm_shared.cpp', r'pmove->fuser2 = 1315\.789429[^;]*;', '''
+#ifdef REGAMEDLL_ADD
+	if( sv_autobunnyhopping.value > 0.0 )
+	{''' + BOOST + '''
+	}
+#endif''')
+
+# client (prediction mesti sama dengan server)
+PM = 'pm_shared/pm_shared.cpp'
+patch(PM, r'void PM_PreventMegaBunnyJumping\(\)', 'int CL_Bhop( void );\n\n', after=False)
+patch(PM, r"// don't pogo stick\s*if \(pmove->oldbuttons & IN_JUMP", ' && !CL_Bhop()')
+patch(PM, r'pmove->onground = -1;\s+(?=PM_PreventMegaBunnyJumping\(\);)', 'if( !CL_Bhop() )\n\t\t')
+patch(PM, r'pmove->fuser2 = 1315\.789429[^;]*;', '''
+	if( CL_Bhop() )
+	{''' + BOOST + '''
+	}''')
+patch('cl_dll/hud.cpp', r'void CHud\s*::\s*Init\(\s*void\s*\)', '''int CL_Bhop( void )
+{
+	return gEngfuncs.pfnGetCvarFloat( "host_serverstate" ) != 0.0f
+		&& gEngfuncs.pfnGetCvarFloat( "sv_autobunnyhopping" ) > 0.0f;
+}
+
+''', after=False)
+
+# ---- Duit tak habis (TDM / DM) ----
+patch('cl_dll/hud.cpp', r'default_fov\s*=\s*CVAR_CREATE\([^;]*;', '''
+	CVAR_CREATE( "mp_infinite_money", "0", 0 );''')
+patch('3rdparty/ReGameDLL_CS/regamedll/dlls/player.cpp', r'(?=m_iAccount \+= amount;)', '''if( CVAR_GET_FLOAT( "mp_infinite_money" ) > 0.0f )
+	{
+		m_iAccount = maxmoney.value;
+		amount = 0;
+	}
+
+	''')
+
+# ---- Butang BHOP + setting mode dalam menu Play ----
+PLAY = '3rdparty/mainui_cpp/menus/Play.cpp'
+patch(PLAY, r'bots\( 9 \)', ', bhop( 1 )')
+patch(PLAY, r'void Back\(\) \{ Hide\(\); \}', '\n\tvoid Bhop() { bhop = !bhop; Refresh(); }\n\tint bhop;\n\tCMenuAction bhopBtn;')
+patch(PLAY, r'botBtn\.szName = botText;', '\n\tbhopBtn.szName = bhop ? "BHOP: ON" : "BHOP: OFF";')
+patch(PLAY, r'AddItem\( back \);', '\n\tbhopBtn.onReleased = VoidCb( &CMenuPlay::Bhop );\n\tAddItem( bhopBtn );')
+patch(PLAY, r'BigText\( botBtn[^;]*;', '\n\tBigText( bhopBtn, f, 40, 530, 330, 480 );')
+patch(PLAY, r'(?=EngFuncs::ClientCmd\( false, cmd \);\s*\}\s*ADD_MENU)', '''EngFuncs::ClientCmd( false, cmd );
+	snprintf( cmd, sizeof( cmd ),
+		"mp_infinite_money %d;mp_buytime %s;mp_startmoney %d;"
+		"sv_autobunnyhopping %d;sv_enablebunnyhopping %d;sv_airaccelerate %d;sv_restart 1\\n",
+		dm, dm ? "-1" : "1.5", dm ? 16000 : 800, bhop, bhop, bhop ? 100 : 10 );
+	''')
+
+# ---- Menu Post FX ----
+fx = [('r_bloom', 'Bloom', 0, 1), ('r_contrast', 'Contrast', 0, 1),
+      ('r_vignette', 'Vignette', 0, 1), ('r_motionblur', 'Motion blur', 0, 0.9)]
+init = [f's[{i}].SetNameAndStatus( "{n}", "{n}" ); s[{i}].Setup( {lo}, {hi}, 0.05 ); '
+        f's[{i}].LinkCvar( "{c}" ); s[{i}].bUpdateImmediately = true; '
+        f's[{i}].SetCoord( 360, {260 + i * 90} ); AddItem( s[{i}] );' for i, (c, n, lo, hi) in enumerate(fx)]
+(UI / 'PostFx.cpp').write_text('''#include "Framework.h"
+#include "PicButton.h"
+#include "Slider.h"
+
+class CMenuPostFx : public CMenuFramework
+{
+public:
+	CMenuPostFx() : CMenuFramework( "CMenuPostFx" ) { }
+private:
+	void _Init() override;
+	CMenuSlider s[4];
+};
+
+void CMenuPostFx::_Init()
+{
+	AddButton( "Done", nullptr, PC_DONE, VoidCb( &CMenuPostFx::Hide ) );
+	''' + '\n\t'.join(init) + '''
+}
+
+ADD_MENU( menu_postfx, CMenuPostFx, UI_PostFx_Menu );
+''')
+patch(MENU, r'class CMenuGameOptions', 'void UI_PostFx_Menu( void );\n', after=False)
+patch(MENU, r'AddItem\( banner \);', '\n\tAddButton( "Post FX", nullptr, PC_CUSTOMIZE, UI_PostFx_Menu );')

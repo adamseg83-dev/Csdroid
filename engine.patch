@@ -47,48 +47,201 @@ index a91bc1d..835c17d 100644
  qboolean Con_FixedFont( void );
  void Con_VidInit( void );
 diff --git a/ref/gl/gl_local.h b/ref/gl/gl_local.h
-index 1a9b439..a0702d1 100644
+index 1a9b439..d468614 100644
 --- a/ref/gl/gl_local.h
 +++ b/ref/gl/gl_local.h
-@@ -815,6 +815,7 @@ extern convar_t r_ripple;
+@@ -815,6 +815,10 @@ extern convar_t r_ripple;
  extern convar_t r_ripple_updatetime;
  extern convar_t r_ripple_spawntime;
  extern convar_t r_large_lightmaps;
 +extern convar_t r_motionblur;
++extern convar_t r_bloom;
++extern convar_t r_contrast;
++extern convar_t r_vignette;
  extern convar_t r_scene_scale;
  
  //
 diff --git a/ref/gl/gl_opengl.c b/ref/gl/gl_opengl.c
-index 9163182..2a07ebd 100644
+index 9163182..a32fcc8 100644
 --- a/ref/gl/gl_opengl.c
 +++ b/ref/gl/gl_opengl.c
-@@ -39,6 +39,7 @@ CVAR_DEFINE( r_vbo_overbrightmode, "gl_vbo_overbrightmode", "0", FCVAR_GLCONFIG,
+@@ -39,6 +39,10 @@ CVAR_DEFINE( r_vbo_overbrightmode, "gl_vbo_overbrightmode", "0", FCVAR_GLCONFIG,
  CVAR_DEFINE_AUTO( r_ripple, "0", FCVAR_GLCONFIG, "enable software-like water texture ripple simulation" );
  CVAR_DEFINE_AUTO( r_ripple_updatetime, "0.05", FCVAR_GLCONFIG, "how fast ripple simulation is" );
  CVAR_DEFINE_AUTO( r_ripple_spawntime, "0.1", FCVAR_GLCONFIG, "how fast new ripples spawn" );
++CVAR_DEFINE_AUTO( r_bloom, "0", FCVAR_GLCONFIG, "bloom glow from 0 to 1" );
++CVAR_DEFINE_AUTO( r_contrast, "0", FCVAR_GLCONFIG, "extra contrast from 0 to 1" );
++CVAR_DEFINE_AUTO( r_vignette, "0", FCVAR_GLCONFIG, "dark screen edges from 0 to 1" );
 +CVAR_DEFINE_AUTO( r_motionblur, "0", FCVAR_GLCONFIG, "motion blur strength from 0 (off) to 0.9" );
  CVAR_DEFINE_AUTO( r_large_lightmaps, "0", FCVAR_GLCONFIG|FCVAR_LATCH, "enable larger lightmap atlas textures (might break custom renderer mods)" );
  CVAR_DEFINE_AUTO( r_scene_scale, "1.0", FCVAR_GLCONFIG, "render the 3D scene at this fraction of the window resolution (0.1 to 8.0), HUD is unaffected" );
  
-@@ -1266,6 +1267,7 @@ static void GL_InitCommands( void )
+@@ -1266,6 +1270,10 @@ static void GL_InitCommands( void )
  	gEngfuncs.Cvar_RegisterVariable( &gl_test );
  	gEngfuncs.Cvar_RegisterVariable( &gl_wireframe );
  	gEngfuncs.Cvar_RegisterVariable( &gl_msaa );
 +	gEngfuncs.Cvar_RegisterVariable( &r_motionblur );
++	gEngfuncs.Cvar_RegisterVariable( &r_vignette );
++	gEngfuncs.Cvar_RegisterVariable( &r_contrast );
++	gEngfuncs.Cvar_RegisterVariable( &r_bloom );
  	gEngfuncs.Cvar_RegisterVariable( &gl_stencilbits );
  	gEngfuncs.Cvar_RegisterVariable( &gl_round_down );
  	gEngfuncs.Cvar_RegisterVariable( &gl_overbright );
 diff --git a/ref/gl/gl_rmain.c b/ref/gl/gl_rmain.c
-index 37845a2..d8446f3 100644
+index 37845a2..d57402a 100644
 --- a/ref/gl/gl_rmain.c
 +++ b/ref/gl/gl_rmain.c
-@@ -1088,6 +1088,94 @@ void R_SetupRefParams( const ref_viewpass_t *rvp )
+@@ -1088,6 +1088,238 @@ void R_SetupRefParams( const ref_viewpass_t *rvp )
  	RI.farClip = 0;
  }
  
 +#ifndef GL_VIEWPORT
 +#define GL_VIEWPORT 0x0BA2
 +#endif
++
++/*
++===============
++R_PostFX
++
++bloom, contrast and vignette over the 3D view, the HUD is drawn later
++===============
++*/
++static void R_PostQuad( float x, float y, float w, float h, float s, float t )
++{
++	pglBegin( GL_QUADS );
++		pglTexCoord2f( 0.0f, 0.0f ); pglVertex2f( x, y );
++		pglTexCoord2f( s, 0.0f ); pglVertex2f( x + w, y );
++		pglTexCoord2f( s, t ); pglVertex2f( x + w, y + h );
++		pglTexCoord2f( 0.0f, t ); pglVertex2f( x, y + h );
++	pglEnd();
++}
++
++static void R_PostFX( void )
++{
++	static int texture;
++	const float bloom = bound( 0.0f, r_bloom.value, 1.0f );
++	const float contrast = bound( 0.0f, r_contrast.value, 1.0f );
++	const float vignette = bound( 0.0f, r_vignette.value, 1.0f );
++	int vp[4], i;
++	matrix4x4 m;
++
++	if( bloom <= 0.0f && contrast <= 0.0f && vignette <= 0.0f )
++		return;
++
++	if( !texture || !R_GetTexture( texture )->texnum )
++		texture = GL_CreateTexture( "*postfx", 4, 4, NULL, TF_IMAGE );
++
++	pglGetIntegerv( GL_VIEWPORT, vp );
++
++	Matrix4x4_CreateOrtho( m, 0, 1, 0, 1, -1, 1 );
++	pglMatrixMode( GL_PROJECTION );
++	GL_LoadMatrix( m );
++	Matrix4x4_LoadIdentity( m );
++	pglMatrixMode( GL_MODELVIEW );
++	GL_LoadMatrix( m );
++
++	GL_Cull( GL_NONE );
++	pglDisable( GL_DEPTH_TEST );
++	pglDepthMask( GL_FALSE );
++	pglDisable( GL_ALPHA_TEST );
++	pglDisable( GL_FOG );
++	pglTexEnvi( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
++	GL_Bind( XASH_TEXTURE0, texture );
++	pglEnable( GL_BLEND );
++
++	if( bloom > 0.0f )
++	{
++		const int sw = Q_max( vp[2] / 4, 1 ), sh = Q_max( vp[3] / 4, 1 );
++		const float fw = (float)sw / vp[2], fh = (float)sh / vp[3];
++
++		// full frame -> small copy in the corner
++		pglCopyTexImage2D( GL_TEXTURE_2D, 0, GL_RGB, vp[0], vp[1], vp[2], vp[3], 0 );
++		pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
++		pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
++		pglDisable( GL_BLEND );
++		pglColor4f( 1.0f, 1.0f, 1.0f, 1.0f );
++		R_PostQuad( 0.0f, 0.0f, fw, fh, 1.0f, 1.0f );
++
++		// square it so only bright areas stay
++		pglEnable( GL_BLEND );
++		pglBlendFunc( GL_DST_COLOR, GL_ZERO );
++		R_PostQuad( 0.0f, 0.0f, fw, fh, 1.0f, 1.0f );
++
++		// keep the bright copy, restore the corner, then add the glow
++		static int bright;
++		if( !bright || !R_GetTexture( bright )->texnum )
++			bright = GL_CreateTexture( "*postfx_bright", 4, 4, NULL, TF_IMAGE );
++
++		GL_Bind( XASH_TEXTURE0, bright );
++		pglCopyTexImage2D( GL_TEXTURE_2D, 0, GL_RGB, vp[0], vp[1], sw, sh, 0 );
++		pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
++		pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
++
++		GL_Bind( XASH_TEXTURE0, texture );
++		pglDisable( GL_BLEND );
++		R_PostQuad( 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f );
++
++		GL_Bind( XASH_TEXTURE0, bright );
++		pglEnable( GL_BLEND );
++		pglBlendFunc( GL_SRC_ALPHA, GL_ONE );
++		pglColor4f( 1.0f, 1.0f, 1.0f, bloom * 0.3f );
++		for( i = 0; i < 4; i++ )
++		{
++			const float dx = ( i & 1 ? 6.0f : -6.0f ) / vp[2];
++			const float dy = ( i & 2 ? 6.0f : -6.0f ) / vp[3];
++			R_PostQuad( dx, dy, 1.0f, 1.0f, 1.0f, 1.0f );
++		}
++	}
++
++	pglDisable( GL_TEXTURE_2D );
++
++	if( contrast > 0.0f )
++	{
++		GL_Bind( XASH_TEXTURE0, texture );
++		pglEnable( GL_TEXTURE_2D );
++		pglCopyTexImage2D( GL_TEXTURE_2D, 0, GL_RGB, vp[0], vp[1], vp[2], vp[3], 0 );
++		pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST );
++		pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
++
++		// 2 * frame * frame: darks get darker, lights get brighter
++		pglBlendFunc( GL_DST_COLOR, GL_SRC_COLOR );
++		pglColor4f( 1.0f, 1.0f, 1.0f, 1.0f );
++		R_PostQuad( 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f );
++
++		// mix the original back in, contrast sets the strength
++		pglBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
++		pglColor4f( 1.0f, 1.0f, 1.0f, 1.0f - contrast );
++		R_PostQuad( 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f );
++		pglDisable( GL_TEXTURE_2D );
++	}
++
++	if( vignette > 0.0f )
++	{
++		// dark edges: transparent inside, black outside
++		pglBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
++		pglBegin( GL_QUADS );
++		for( i = 0; i < 32; i++ )
++		{
++			const float a = i * M_PI2_F / 32.0f, b = ( i + 1 ) * M_PI2_F / 32.0f;
++
++			pglColor4f( 0.0f, 0.0f, 0.0f, 0.0f );
++			pglVertex2f( 0.5f + cos( a ) * 0.4f, 0.5f + sin( a ) * 0.4f );
++			pglColor4f( 0.0f, 0.0f, 0.0f, vignette );
++			pglVertex2f( 0.5f + cos( a ) * 0.75f, 0.5f + sin( a ) * 0.75f );
++			pglVertex2f( 0.5f + cos( b ) * 0.75f, 0.5f + sin( b ) * 0.75f );
++			pglColor4f( 0.0f, 0.0f, 0.0f, 0.0f );
++			pglVertex2f( 0.5f + cos( b ) * 0.4f, 0.5f + sin( b ) * 0.4f );
++		}
++		pglEnd();
++	}
++
++	pglEnable( GL_TEXTURE_2D );
++	pglColor4f( 1.0f, 1.0f, 1.0f, 1.0f );
++	pglDisable( GL_BLEND );
++	pglEnable( GL_DEPTH_TEST );
++	pglDepthMask( GL_TRUE );
++	GL_Cull( GL_FRONT );
++}
 +
 +/*
 +===============
@@ -177,14 +330,17 @@ index 37845a2..d8446f3 100644
  /*
  ===============
  R_RenderFrame
-@@ -1125,7 +1213,9 @@ void R_RenderFrame( const ref_viewpass_t *rvp )
+@@ -1125,7 +1357,12 @@ void R_RenderFrame( const ref_viewpass_t *rvp )
  	tr.realframecount++; // right called after viewmodel events
  	R_RenderScene();
  
 -	return;
 +	// main game view only, not cubemaps or menu previews
 +	if( FBitSet( RI.rvp.flags, RF_DRAW_WORLD ) && !FBitSet( RI.rvp.flags, RF_DRAW_CUBEMAP|RF_ONLY_CLIENTDRAW ))
++	{
++		R_PostFX();
 +		R_MotionBlur();
++	}
  }
  
  #if XASH_WIN32
