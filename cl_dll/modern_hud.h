@@ -2,6 +2,7 @@
 #pragma once
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 namespace ModernHud
 {
@@ -9,9 +10,9 @@ inline float Cvar( const char *n ) { return gEngfuncs.pfnGetCvarFloat( n ); }
 inline bool Enabled() { return Cvar( "hud_modern" ) != 0.0f; }
 
 inline float Clamp( float v, float lo, float hi ) { return v < lo ? lo : ( v > hi ? hi : v ); }
-inline int Unit() { return (int)( ScreenHeight / 18 * Clamp( Cvar( "hud_scale" ), 0.6f, 1.6f ) ); }
-inline int MarginX() { return (int)( ScreenWidth * Clamp( Cvar( "hud_offx" ), 0, 20 ) / 100 ); }
-inline int MarginY() { return (int)( ScreenHeight * Clamp( Cvar( "hud_offy" ), 0, 20 ) / 100 ); }
+inline int Unit( const char *size ) { return (int)( ScreenHeight / 18 * Clamp( Cvar( size ), 0.5f, 2.5f ) ); }
+// kedudukan 0..100 ikut ruang yang tinggal pada skrin
+inline int Pos( const char *n, int screen, int panel ) { return (int)( ( screen - panel ) * Clamp( Cvar( n ), 0, 100 ) / 100 ); }
 
 // warna tema; "shift" untuk kesan rainbow
 inline void Theme( float shift, int &r, int &g, int &b )
@@ -69,10 +70,10 @@ inline int Number( int x, int y, int h, int value, int r, int g, int b )
 // slot 0 = darah, slot 1 = armor, dalam satu panel kiri bawah
 inline void Panel( int slot, int value, int, int, int )
 {
-	const int h = Unit(), pad = h / 3, t = h / 9 > 2 ? h / 9 : 2;
+	const int h = Unit( "hud_hp_size" ), pad = h / 3, t = h / 9 > 2 ? h / 9 : 2;
 	const int colW = h * 3, panelH = h + pad * 2;
-	const int x = pad + MarginX() + slot * colW;
-	const int y = ScreenHeight - panelH - pad - MarginY();
+	const int x = Pos( "hud_hp_x", ScreenWidth, colW * 2 ) + slot * colW;
+	const int y = Pos( "hud_hp_y", ScreenHeight, panelH );
 	int r, g, b;
 	Theme( slot * 40.0f, r, g, b );
 	if( slot == 0 && value <= 25 ) { r = 255; g = 40; b = 40; }
@@ -101,10 +102,10 @@ inline void Panel( int slot, int value, int, int, int )
 // kanan bawah: clip | simpanan. clip < 0 = senjata tanpa clip
 inline void Ammo( int clip, int reserve )
 {
-	const int h = Unit(), pad = h / 3, t = h / 9 > 2 ? h / 9 : 2;
+	const int h = Unit( "hud_am_size" ), pad = h / 3, t = h / 9 > 2 ? h / 9 : 2;
 	const int panelW = h * 5, panelH = h + pad * 2;
-	const int x = ScreenWidth - panelW - pad - MarginX();
-	const int y = ScreenHeight - panelH - pad - MarginY();
+	const int x = Pos( "hud_am_x", ScreenWidth, panelW );
+	const int y = Pos( "hud_am_y", ScreenHeight, panelH );
 	int r, g, b;
 	Theme( 320.0f, r, g, b );
 
@@ -120,26 +121,43 @@ inline void Ammo( int clip, int reserve )
 	Box( x + pad, y + panelH - pad / 2, panelW - pad * 2, t, r, g, b, 255 );
 }
 
-inline void Label( int x, int y, const char *s )
+// font 5x7 supaya saiz teks boleh ditukar
+inline void Text( int x, int y, int px, const char *s, bool rgb )
 {
-	char one[2] = { 0, 0 };
-	for( int i = 0; s[i]; i++ )
+	static const char keys[] = "ADEHIKLMNOSTY0123456789$:";
+	static const unsigned char font[][7] = {
+		{14,17,17,31,17,17,17}, {30,17,17,17,17,17,30}, {31,16,16,30,16,16,31}, {17,17,17,31,17,17,17},
+		{14,4,4,4,4,4,14}, {17,18,20,24,20,18,17}, {16,16,16,16,16,16,31}, {17,27,21,21,17,17,17},
+		{17,25,21,19,17,17,17}, {14,17,17,17,17,17,14}, {15,16,16,14,1,1,30}, {31,4,4,4,4,4,4},
+		{17,17,10,4,4,4,4}, {14,17,19,21,25,17,14}, {4,12,4,4,4,4,14}, {14,17,1,2,4,8,31},
+		{30,1,1,14,1,1,30}, {2,6,10,18,31,2,2}, {31,16,30,1,1,17,14}, {6,8,16,30,17,17,14},
+		{31,1,2,4,8,8,8}, {14,17,17,14,17,17,14}, {14,17,17,15,1,2,12}, {4,15,20,14,5,30,4},
+		{0,4,0,0,0,4,0} };
+	for( int i = 0; s[i]; i++, x += px * 6 )
 	{
-		int r, g, b;
-		Theme( i * 25.0f, r, g, b );
-		one[0] = s[i];
-		x = DrawUtils::DrawHudString( x, y, ScreenWidth, one, r, g, b );
+		const char *k = strchr( keys, s[i] );
+		if( !k ) continue;
+		int r = 255, g = 255, b = 255;
+		if( rgb ) Theme( i * 25.0f, r, g, b );
+		const unsigned char *rows = font[k - keys];
+		for( int row = 0; row < 7; row++ )
+			for( int col = 0; col < 5; col++ )
+				if( rows[row] & ( 16 >> col ) )
+					Box( x + col * px, y + row * px, px, px, r, g, b, 255 );
 	}
 }
 
-// kiri atas
+// statistik: kedudukan dan saiz sendiri
 inline void Stats( int kills, int deaths, int money, int seconds )
 {
 	if( Cvar( "hud_stats" ) == 0.0f )
 		return;
 
-	const int line = gHUD.GetCharHeight() + 4, col = line * 5;
-	const int x = MarginX() + 8, y = MarginY() + 8;
+	int px = (int)( ScreenHeight / 270.0f * Clamp( Cvar( "hud_st_size" ), 0.5f, 2.5f ) + 0.5f );
+	if( px < 1 ) px = 1;
+	const int line = px * 10, col = px * 44;
+	const int w = col + px * 40, ht = line * 4 + px;
+	const int x = Pos( "hud_st_x", ScreenWidth, w ), y = Pos( "hud_st_y", ScreenHeight, ht );
 	const char *names[4] = { "KILLS", "DEATHS", "MONEY", "TIME" };
 	char val[4][16];
 	if( seconds < 0 ) seconds = 0;
@@ -148,11 +166,11 @@ inline void Stats( int kills, int deaths, int money, int seconds )
 	snprintf( val[2], 16, "$%d", money );
 	snprintf( val[3], 16, "%d:%02d", seconds / 60, seconds % 60 );
 
-	Back( x, y, col + line * 4, line * 4 + 8 );
+	Back( x, y, w, ht );
 	for( int i = 0; i < 4; i++ )
 	{
-		Label( x + 4, y + 4 + i * line, names[i] );
-		DrawUtils::DrawHudString( x + col, y + 4 + i * line, ScreenWidth, val[i], 255, 255, 255 );
+		Text( x + px * 2, y + px * 2 + i * line, px, names[i], true );
+		Text( x + col, y + px * 2 + i * line, px, val[i], false );
 	}
 }
 }
