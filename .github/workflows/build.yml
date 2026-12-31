@@ -132,15 +132,18 @@ jobs:
       - name: Gabung jadi satu APK
         run: |
           cp android/app/build/outputs/apk/debug/*.apk merged.apk
-          mkdir cs
-          unzip -q csdroid/android/app/build/outputs/apk/git/debug/*.apk 'lib/*' 'assets/*' -d cs
+          mkdir -p cs/assets
+          CSAPK=$(ls csdroid/android/app/build/outputs/apk/git/debug/*.apk | head -n 1)
+          unzip -l "$CSAPK"
+          unzip -q "$CSAPK" 'lib/*' -d cs
+          unzip -q "$CSAPK" 'assets/*' -d cs || echo "Tiada assets, skip"
           # kekalkan libc++ milik engine kalau dia dah ada
           for f in cs/lib/*/libc++_shared.so; do
             [ -e "$f" ] || continue
             if unzip -l merged.apk "${f#cs/}" > /dev/null; then rm "$f"; fi
           done
           # libmenu & libclient versi CS sengaja ganti yang asal
-          (cd cs && zip -q -r ../merged.apk lib assets)
+          (cd cs && zip -q -r -D ../merged.apk lib assets)
           zip -q -d merged.apk 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.MF' || true
           TOOLS=$GITHUB_WORKSPACE/sdk/build-tools/36.0.0
           $TOOLS/zipalign -f -p 4 merged.apk CS16-satu.apk
