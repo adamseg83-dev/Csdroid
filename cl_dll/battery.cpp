@@ -22,6 +22,7 @@
 #include "parsemsg.h"
 #include "cl_util.h"
 #include "draw_util.h"
+#include "modern_hud.h"
 
 int CHudBattery::Init( void )
 {
@@ -76,6 +77,12 @@ int CHudBattery::Draw( float flTime )
 
 	if (!(gHUD.m_iWeaponBits & (1<<(WEAPON_SUIT)) ))
 		return 1;
+
+	if( ModernHud::Enabled() )
+	{
+		ModernHud::Panel( 1, m_iBat, 70, 160, 255 );
+		return 1;
+	}
 
 	int r, g, b, x, y, a;
 	wrect_t rc;

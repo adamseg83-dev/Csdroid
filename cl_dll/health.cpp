@@ -30,6 +30,7 @@
 #include "eventscripts.h"
 
 #include "draw_util.h"
+#include "modern_hud.h"
 
 #include "ev_hldm.h"
 #include "com_weapons.h"
@@ -58,6 +59,7 @@ int giDmgFlags[NUM_DMG_TYPES] =
 
 int CHudHealth::Init(void)
 {
+	CVAR_CREATE( "hud_modern", "1", FCVAR_ARCHIVE );
 	HOOK_MESSAGE(gHUD.m_Health, Health);
 	HOOK_MESSAGE(gHUD.m_Health, Damage);
 	HOOK_MESSAGE(gHUD.m_Health, ScoreAttrib);
@@ -270,6 +272,13 @@ void CHudHealth::DrawHealthBar( float flTime )
 	// Only draw health if we have the suit.
 	if (gHUD.m_iWeaponBits & (1<<(WEAPON_SUIT)))
 	{
+		if( ModernHud::Enabled() )
+		{
+			const bool low = m_iHealth <= 25;
+			ModernHud::Panel( 0, m_iHealth, low ? 255 : 60, low ? 60 : 220, low ? 60 : 120 );
+			return;
+		}
+
 		HealthWidth = gHUD.GetSpriteRect(gHUD.m_HUD_number_0).Width();
 		int CrossWidth = gHUD.GetSpriteRect(m_HUD_cross).Width();
 
