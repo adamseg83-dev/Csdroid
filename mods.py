@@ -156,3 +156,196 @@ patch(MENU, r'class CMenuGameOptions', 'void UI_HudSettings_Menu( void );\n\n', 
 patch(MENU, r'AddItem\( banner \);', '\n\tAddButton( "HUD settings", nullptr, PC_CUSTOMIZE, UI_HudSettings_Menu );')
 patch('cl_dll/hud.h', r'class CHudMoney[^{;]*\{', '\n\tfriend class CHudHealth;')
 patch('cl_dll/hud.h', r'friend class CHudSpectatorGui;(?=\s*public:\s*int Init[\s\S]{0,200}RoundTime)', '\n\tfriend class CHudHealth; // timer')
+
+
+# ---- Menu utama baru + pilih map / mode ----
+FONT = '''#include "Framework.h"
+#include "Action.h"
+#include "font/FontManager.h"
+
+static void BigText( CMenuAction &a, HFont font, int size, int x, int y, int w )
+{
+	a.SetRect( x, y, w, size + 12 );
+	a.font = font;
+	a.charSize = size;
+}
+'''
+
+(UI / 'Main.cpp').write_text(FONT + r'''
+void UI_Play_Menu( void );
+void UI_GameOptions_Menu( void );
+void UI_Options_Menu( void );
+
+class CMenuMain : public CMenuFramework
+{
+public:
+	CMenuMain() : CMenuFramework( "CMenuMain" ) { }
+	bool KeyDown( int key ) override
+	{
+		if( UI::Key::IsEscape( key ))
+		{
+			if( CL_IsActive( )) UI_CloseMenu();
+			return true;
+		}
+		return CMenuFramework::KeyDown( key );
+	}
+	void Quit() { EngFuncs::ClientCmd( false, "quit\n" ); }
+private:
+	void _Init() override;
+	void _VidInit() override;
+	CMenuAction title, b[5];
+};
+
+void CMenuMain::_Init()
+{
+	const char *names[5] = { "RESUME", "PLAY", "GAME SETTINGS", "SETTINGS", "EXIT" };
+	title.szName = "COUNTER-STRIKE";
+	title.iFlags = QMF_INACTIVE | QMF_DROPSHADOW;
+	AddItem( title );
+	for( int i = 0; i < 5; i++ )
+	{
+		b[i].szName = names[i];
+		b[i].iFlags |= QMF_DROPSHADOW;
+		AddItem( b[i] );
+	}
+	b[0].onReleased = UI_CloseMenu;
+	b[1].onReleased = UI_Play_Menu;
+	b[2].onReleased = UI_GameOptions_Menu;
+	b[3].onReleased = UI_Options_Menu;
+	b[4].onReleased = VoidCb( &CMenuMain::Quit );
+}
+
+void CMenuMain::_VidInit()
+{
+	const HFont big = CFontBuilder( "Trebuchet MS", (int)( 56 * uiStatic.scaleY ), 900 ).Create();
+	BigText( title, big, 56, 72, 110, 800 );
+	for( int i = 0; i < 5; i++ )
+		BigText( b[i], big, 52, 72, 250 + i * 90, 600 );
+	b[0].SetVisibility( CL_IsActive( ));
+}
+
+ADD_MENU( menu_main, CMenuMain, UI_Main_Menu );
+
+static void UI_QuitNow_f( void ) { EngFuncs::ClientCmd( false, "quit\n" ); }
+ADD_COMMAND( menu_quit, UI_QuitNow_f );
+''')
+
+(UI / 'Play.cpp').write_text(FONT + r'''
+#define SHOWN 6
+
+class CMenuPlay : public CMenuFramework
+{
+public:
+	CMenuPlay() : CMenuFramework( "CMenuPlay" ), first( 0 ), sel( 0 ), mode( 0 ), bots( 9 ) { }
+	void Show() override { LoadMaps(); CMenuFramework::Show(); Refresh(); }
+private:
+	void _Init() override;
+	void _VidInit() override;
+	void LoadMaps();
+	void Refresh();
+	void Pick( void *p ) { sel = first + (int)(size_t)p; Refresh(); }
+	static void PickCb( CMenuBaseItem *self, void *p ) { ((CMenuPlay *)self->Parent())->Pick( p ); }
+	void More() { first += SHOWN; if( first >= maps.Count( )) first = 0; Refresh(); }
+	void Mode() { mode = ( mode + 1 ) % 3; Refresh(); }
+	void Bots() { bots = ( bots + 2 ) % 21; Refresh(); }
+	void Start();
+	void Back() { Hide(); }
+
+	CUtlVector<CUtlString> maps;
+	int first, sel, mode, bots;
+	char modeText[32], botText[32];
+	CMenuAction map[SHOWN], more, modeBtn, botBtn, start, back;
+};
+
+void CMenuPlay::LoadMaps()
+{
+	maps.RemoveAll();
+	char *file = NULL;
+	if( !EngFuncs::CreateMapsList( true ) || !( file = (char *)EngFuncs::COM_LoadFile( "maps.lst", NULL )))
+		return;
+	char token[1024];
+	char *p = file;
+	// maps.lst: nama map diikuti keterangan
+	while(( p = EngFuncs::COM_ParseFile( p, token, sizeof( token ))) != NULL )
+	{
+		maps.AddToTail( CUtlString( token ));
+		if(( p = EngFuncs::COM_ParseFile( p, token, sizeof( token ))) == NULL ) break;
+	}
+	EngFuncs::COM_FreeFile( file );
+	if( sel >= maps.Count( )) sel = first = 0;
+}
+
+void CMenuPlay::Refresh()
+{
+	static const char *modes[3] = { "DEFUSE", "TEAM DEATHMATCH", "DEATHMATCH" };
+	for( int i = 0; i < SHOWN; i++ )
+	{
+		const int n = first + i;
+		map[i].szName = n < maps.Count() ? maps[n].String() : "-";
+		map[i].colorBase = n == sel ? PackRGB( 255, 80, 110 ) : PackRGB( 230, 230, 230 );
+	}
+	snprintf( modeText, sizeof( modeText ), "MODE: %s", modes[mode] );
+	snprintf( botText, sizeof( botText ), "BOTS: %d", bots );
+	modeBtn.szName = modeText;
+	botBtn.szName = botText;
+}
+
+void CMenuPlay::_Init()
+{
+	for( int i = 0; i < SHOWN; i++ )
+	{
+		map[i].szName = "-";
+		map[i].onReleased = PickCb;
+		map[i].onReleased.pExtra = (void *)(size_t)i;
+		AddItem( map[i] );
+	}
+	more.szName = "MORE MAPS >";
+	more.onReleased = VoidCb( &CMenuPlay::More );
+	modeBtn.onReleased = VoidCb( &CMenuPlay::Mode );
+	botBtn.onReleased = VoidCb( &CMenuPlay::Bots );
+	start.szName = "START";
+	start.onReleased = VoidCb( &CMenuPlay::Start );
+	back.szName = "BACK";
+	back.onReleased = VoidCb( &CMenuPlay::Back );
+	AddItem( more ); AddItem( modeBtn ); AddItem( botBtn ); AddItem( start ); AddItem( back );
+}
+
+void CMenuPlay::_VidInit()
+{
+	const HFont f = CFontBuilder( "Trebuchet MS", (int)( 44 * uiStatic.scaleY ), 900 ).Create();
+	for( int i = 0; i < SHOWN; i++ )
+		BigText( map[i], f, 40, 72, 160 + i * 70, 420 );
+	BigText( more, f, 36, 72, 600, 420 );
+	BigText( modeBtn, f, 40, 530, 160, 480 );
+	BigText( botBtn, f, 40, 530, 250, 480 );
+	BigText( start, f, 56, 530, 420, 300 );
+	BigText( back, f, 36, 530, 600, 300 );
+}
+
+void CMenuPlay::Start()
+{
+	if( sel >= maps.Count() || !EngFuncs::IsMapValid( maps[sel].String( )))
+		return;
+	if( EngFuncs::GetCvarFloat( "host_serverstate" ))
+		EngFuncs::HostEndGame( "starting new server" );
+	EngFuncs::CvarSetValue( "deathmatch", 1.0f );
+
+	char name[256], cmd[1024];
+	Com_EscapeCommand( name, maps[sel].String(), sizeof( name ));
+	snprintf( cmd, sizeof( cmd ), "disconnect;menu_connectionprogress localserver;wait;wait;wait;maxplayers 32;latch;map %s\n", name );
+	EngFuncs::ClientCmd( false, cmd );
+
+	// cvar mode hanya wujud selepas map dimuatkan
+	const bool dm = mode != 0;
+	for( int i = 0; i < 30; i++ )
+		EngFuncs::ClientCmd( false, "wait\n" );
+	snprintf( cmd, sizeof( cmd ),
+		"mp_round_infinite %d;mp_freeforall %d;mp_forcerespawn %d;mp_randomspawn %d;"
+		"mp_respawn_immunitytime %d;mp_buy_anywhere %d;mp_freezetime %d;mp_autoteambalance 1;"
+		"yb_quota_mode normal;yb_quota %d;sv_restart 1\n",
+		dm, mode == 2, dm ? 2 : 0, dm, dm ? 2 : 0, dm, dm ? 0 : 6, bots );
+	EngFuncs::ClientCmd( false, cmd );
+}
+
+ADD_MENU( menu_play, CMenuPlay, UI_Play_Menu );
+''')
