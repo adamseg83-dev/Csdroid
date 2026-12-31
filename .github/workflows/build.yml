@@ -109,6 +109,19 @@ jobs:
           text = text[:start] + launcher + text[end:]
           text = text.replace('android:label="@string/app_name"', 'android:label="CS 1.6"', 1)
           manifest.write_text(text)
+
+          # Butang Play kat Library guna file CS dalam app, bukan APK asing
+          game = main / 'java/su/xash/engine/model/Game.kt'
+          src = game.read_text()
+          mark = 'if (externalGame && packageNames != null) {'
+          assert mark in src
+          fix = '''if (externalGame && packageNames?.contains("su.xash.cs16client") == true) {
+          launchEngine(ctx, commandLineArgs, packageName = ctx.packageName,
+          gameLibDir = ctx.applicationInfo.nativeLibraryDir)
+          return
+          }
+          '''
+          game.write_text(src.replace(mark, fix + mark, 1))
           PY
 
       - name: Sediakan SDK, NDK, SDL
