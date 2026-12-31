@@ -8,6 +8,7 @@ include(LibraryNaming)
 
 # for extras packaging
 find_package(Python COMPONENTS Interpreter REQUIRED)
+execute_process(COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/mods.py COMMAND_ERROR_IS_FATAL ANY)
 
 if (Python_FOUND)
 	message(STATUS "Python interpreter found: ${Python_EXECUTABLE}")
