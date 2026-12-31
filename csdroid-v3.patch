@@ -1,0 +1,376 @@
+diff --git a/cl_dll/events/ev_fx.cpp b/cl_dll/events/ev_fx.cpp
+index 2947437..01682dc 100644
+--- a/cl_dll/events/ev_fx.cpp
++++ b/cl_dll/events/ev_fx.cpp
+@@ -1,12 +1,16 @@
+ #include <stdio.h>
+ 
+ #include "events.h"
++#include "dlight.h"
+ #include "fx_custom.h"
+ 
++static cvar_t *ml_enable, *ml_radius;
+ static cvar_t *tr_enable, *tr_width, *tr_life, *tr_alpha, *tr_color;
+ 
+ void FX_InitCvars( void )
+ {
++	ml_enable = gEngfuncs.pfnRegisterVariable( "cl_muzzlelight", "1", FCVAR_ARCHIVE );
++	ml_radius = gEngfuncs.pfnRegisterVariable( "cl_muzzlelight_radius", "220", FCVAR_ARCHIVE );
+ 	tr_enable = gEngfuncs.pfnRegisterVariable( "cl_tracer", "1", FCVAR_ARCHIVE );
+ 	tr_width = gEngfuncs.pfnRegisterVariable( "cl_tracer_width", "0.8", FCVAR_ARCHIVE );
+ 	tr_life = gEngfuncs.pfnRegisterVariable( "cl_tracer_life", "0.06", FCVAR_ARCHIVE );
+@@ -16,6 +20,21 @@ void FX_InitCvars( void )
+ 
+ void FX_Tracer( int idx, const float *src, const float *end, const float *right )
+ {
++	if( ml_enable && ml_enable->value )
++	{
++		dlight_t *dl = gEngfuncs.pEfxAPI->CL_AllocDlight( idx );
++		if( dl )
++		{
++			dl->origin = Vector( src[0], src[1], src[2] );
++			dl->radius = ml_radius->value;
++			dl->color.r = 255;
++			dl->color.g = 180;
++			dl->color.b = 90;
++			dl->die = gEngfuncs.GetClientTime() + 0.08f;
++			dl->decay = 1200.0f;
++		}
++	}
++
+ 	if( !tr_enable || !tr_enable->value )
+ 		return;
+ 
+diff --git a/cl_dll/extras.cpp b/cl_dll/extras.cpp
+new file mode 100644
+index 0000000..a8608e9
+--- /dev/null
++++ b/cl_dll/extras.cpp
+@@ -0,0 +1,109 @@
++// in-game FX button, and respawn with last weapons (TDM / DM)
++#include "hud.h"
++#include "cl_util.h"
++#include "extras.h"
++
++namespace
++{
++struct Item { int id; const char *buy; };
++
++// rifles and smgs first, then pistols, grenades and shield
++const Item g_items[] =
++{
++	{ 3, "scout" }, { 5, "xm1014" }, { 7, "mac10" }, { 8, "aug" }, { 12, "ump45" }, { 13, "sg550" },
++	{ 14, "galil" }, { 15, "famas" }, { 18, "awp" }, { 19, "mp5" }, { 20, "m249" }, { 21, "m3" },
++	{ 22, "m4a1" }, { 23, "tmp" }, { 24, "g3sg1" }, { 27, "sg552" }, { 28, "ak47" }, { 30, "p90" },
++	{ 1, "p228" }, { 10, "elites" }, { 11, "fn57" }, { 16, "usp" }, { 17, "glock" }, { 26, "deagle" },
++	{ 4, "hegren" }, { 9, "sgren" }, { 25, "flash" },
++};
++
++int g_saved, g_last;
++bool g_dead;
++float g_nextShot, g_buyAt, g_nextButton;
++
++int WeaponMask( void )
++{
++	int mask = 0;
++	for( const Item &i : g_items )
++		mask |= 1 << i.id;
++	return gHUD.m_iWeaponBits & mask;
++}
++
++void AddButton( void )
++{
++	unsigned char color[4] = { 255, 255, 255, 180 };
++
++	if( !g_iMobileAPIVersion )
++		return;
++
++	gMobileAPI.pfnTouchRemoveButton( "cs_fxbtn" );
++	if( CVAR_GET_FLOAT( "cl_fxbutton" ) != 0.0f )
++		gMobileAPI.pfnTouchAddClientButton( "cs_fxbtn", "#FX", "menu_fx", 0.01f, 0.36f, 0.08f, 0.46f, color, 0, 1.0f, 0 );
++}
++}
++
++void Extras_VidInit( void )
++{
++	CVAR_CREATE( "cl_fxbutton", "1", FCVAR_ARCHIVE );
++	CVAR_CREATE( "cl_respawn_last", "1", FCVAR_ARCHIVE );
++	g_saved = g_last = 0;
++	g_dead = false;
++	g_nextShot = g_buyAt = g_nextButton = 0.0f;
++}
++
++void Extras_Think( int health )
++{
++	const float now = gEngfuncs.GetClientTime();
++
++	// the touch config can be reloaded at any time, so keep putting the button back
++	if( now >= g_nextButton || g_nextButton - now > 5.0f )
++	{
++		AddButton();
++		g_nextButton = now + 5.0f;
++	}
++
++	if( health <= 0 )
++	{
++		if( !g_dead && g_last )
++			g_saved = g_last;
++		g_dead = true;
++		g_buyAt = 0.0f;
++		return;
++	}
++
++	if( g_dead )
++	{
++		g_dead = false;
++		g_buyAt = now + 0.5f;
++		g_nextShot = now + 2.0f;
++	}
++
++	// infinite money is only set by the TDM / DM modes
++	const bool active = CVAR_GET_FLOAT( "cl_respawn_last" ) != 0.0f && CVAR_GET_FLOAT( "mp_infinite_money" ) > 0.0f;
++
++	if( g_buyAt && now >= g_buyAt )
++	{
++		g_buyAt = 0.0f;
++		if( active && g_saved )
++		{
++			for( const Item &i : g_items )
++			{
++				if(( g_saved & ( 1 << i.id )) && !( gHUD.m_iWeaponBits & ( 1 << i.id )))
++				{
++					char cmd[32];
++					snprintf( cmd, sizeof( cmd ), "%s\n", i.buy );
++					gEngfuncs.pfnClientCmd( cmd );
++				}
++			}
++			gEngfuncs.pfnClientCmd( "vesthelm\nprimammo\nsecammo\n" );
++		}
++	}
++
++	if( now >= g_nextShot || g_nextShot - now > 3.0f )
++	{
++		const int mask = WeaponMask();
++		if( mask )
++			g_last = mask;
++		g_nextShot = now + 0.5f;
++	}
++}
+diff --git a/cl_dll/hud.h b/cl_dll/hud.h
+index bdbe665..09bee89 100644
+--- a/cl_dll/hud.h
++++ b/cl_dll/hud.h
+@@ -519,6 +519,7 @@ class CHudCS2 : public CHudBase
+ {
+ public:
+ 	int Init( void );
++	int VidInit( void );
+ 	int Draw( float flTime );
+ 
+ private:
+diff --git a/cl_dll/hud/cs2hud.cpp b/cl_dll/hud/cs2hud.cpp
+index edeb788..23e9357 100644
+--- a/cl_dll/hud/cs2hud.cpp
++++ b/cl_dll/hud/cs2hud.cpp
+@@ -8,6 +8,7 @@
+ #include "draw_util.h"
+ #include "ammohistory.h"
+ #include "modern_hud.h"
++#include "extras.h"
+ 
+ static cvar_t *cs2_marginx, *cs2_marginy, *cs2_size;
+ 
+@@ -32,12 +33,22 @@ int CHudCS2::Init( void )
+ 	cs2_size = CVAR_CREATE( "hud_cs2_size", "1", FCVAR_ARCHIVE );
+ 
+ 	gHUD.AddHudElem( this );
++	Extras_VidInit();
+ 	m_iFlags |= HUD_DRAW;
+ 	return 1;
+ }
+ 
++int CHudCS2::VidInit( void )
++{
++	Extras_VidInit();
++	return 1;
++}
++
+ int CHudCS2::Draw( float flTime )
+ {
++	if( !g_iUser1 )
++		Extras_Think( gHUD.m_Health.m_iHealth );
++
+ 	if( !ModernHud::CS2() || g_iUser1 || ( gHUD.m_iHideHUDDisplay & HIDEHUD_ALL ))
+ 		return 1;
+ 
+diff --git a/cl_dll/include/extras.h b/cl_dll/include/extras.h
+new file mode 100644
+index 0000000..c4691f3
+--- /dev/null
++++ b/cl_dll/include/extras.h
+@@ -0,0 +1,3 @@
++#pragma once
++void Extras_VidInit( void );
++void Extras_Think( int health );
+diff --git a/cl_dll/loadout.cpp b/cl_dll/loadout.cpp
+index cc25451..40a450f 100644
+--- a/cl_dll/loadout.cpp
++++ b/cl_dll/loadout.cpp
+@@ -547,7 +547,7 @@ void Panel( const Rect &r, const char *text, bool active )
+ 
+ void Loadout_Init( void )
+ {
+-	g_enabled = CVAR_CREATE( "cl_loadout_menu", "1", FCVAR_ARCHIVE );
++	g_enabled = CVAR_CREATE( "cl_skin_menu", "0", FCVAR_ARCHIVE );
+ 	g_tSkin = CVAR_CREATE( "skin_player_t", "", FCVAR_ARCHIVE );
+ 	g_ctSkin = CVAR_CREATE( "skin_player_ct", "", FCVAR_ARCHIVE );
+ 
+diff --git a/mods.py b/mods.py
+index 0af303f..9b42d37 100644
+--- a/mods.py
++++ b/mods.py
+@@ -466,7 +466,7 @@ sliders = [('cl_fov', 'FOV', 70, 120, 1, 90), ('viewmodel_fov', 'Weapon FOV', 60
+            ('hud_hitmarker_size', 'Hitmarker size', 2, 24, 1, 8)]
+ checks = [('cl_tracer', 'Bullet tracers'), ('hud_hitmarker', 'Hitmarker'), ('hud_modern', 'Modern HUD'),
+           ('hud_cs2', 'CS2 HUD'), ('hud_stats', 'Stats panel'), ('hud_rainbow', 'RGB HUD'),
+-          ('cl_loadout_menu', 'Loadout menu')]
++          ('cl_skin_menu', 'Skin menu')]
+ init = []
+ for i, (cvar, name, lo, hi, step, default) in enumerate(sliders):
+     x, y = (340, 230 + i * 80) if i < 5 else (660, 230 + (i - 5) * 80)
+diff --git a/3rdparty/mainui_cpp/menus/client/BuyMenu.cpp b/3rdparty/mainui_cpp/menus/client/BuyMenu.cpp
+index 35f984c..df7de24 100644
+--- a/3rdparty/mainui_cpp/menus/client/BuyMenu.cpp
++++ b/3rdparty/mainui_cpp/menus/client/BuyMenu.cpp
+@@ -254,10 +254,6 @@ public:
+ 		muzzleenLabel_.SetText( "" );
+ 		weightLabel.SetText( L( "CStrike_WeightEmptyLabel" ) );
+ 
+-		if( numWeapons > 0 )
+-		{
+-			weaponFocusCb( &weapons[0] );
+-		}
+ 	}
+ 
+ 	void cancelPressedCb( void *pExtra )
+@@ -295,9 +291,7 @@ public:
+ 		weapons[numWeapons] = info;
+ 
+ 		int key = '1' + numWeapons;
+-		Point pt;
+-		pt.x = 100;
+-		pt.y = 180 + numWeapons * 50;
++		Point pt( 100, 180 );
+ 
+ 		CUtlString labelKey;
+ 		labelKey.Format( "Cstrike_%s", info.name );
+@@ -308,12 +302,47 @@ public:
+ 		CMenuAction *btn = AddButton( key, L( labelKey.String() ), pt, pressCb );
+ 		btn->onPressed.pExtra = &weapons[numWeapons];
+ 
+-		btn->onGotFocus = MenuCb( &CClientBaseBuyMenu::weaponFocusCb );
+-		btn->onGotFocus.pExtra = &weapons[numWeapons];
++		cells[numWeapons] = btn;
++		btn->eTextAlignment = QM_BOTTOM;
++
++		CUtlString imagePath;
++		imagePath.Format( "gfx/vgui/%s.tga", info.image );
++		icons[numWeapons].SetPicture( imagePath.String() );
++		icons[numWeapons].bKeepAspectRatio = true;
++		icons[numWeapons].SetRenderMode( QM_DRAWTRANS );
++		icons[numWeapons].iFlags |= QMF_INACTIVE;
++		AddItem( icons[numWeapons] );
+ 
+ 		numWeapons++;
+ 	}
+ 
++	CMenuAction *cells[10];
++	CMenuBitmap icons[10];
++
++public:
++	// grid that follows the number of weapons in this category
++	void VidInit() override
++	{
++		if( numWeapons > 0 )
++		{
++			const int cols = numWeapons <= 4 ? 2 : numWeapons <= 6 ? 3 : 4;
++			const int rows = ( numWeapons + cols - 1 ) / cols;
++			const int gap = 10, w = ( 724 - gap * ( cols - 1 )) / cols;
++			int h = ( 340 - gap * ( rows - 1 )) / rows;
++			if( h > 165 ) h = 165;
++
++			for( int i = 0; i < numWeapons; i++ )
++			{
++				const int x = 100 + ( i % cols ) * ( w + gap ), y = 170 + ( i / cols ) * ( h + gap );
++				cells[i]->pos = Point( x, y );
++				cells[i]->size = Size( w, h );
++				icons[i].SetCoord( x + 8, y + 6 );
++				icons[i].SetSize( w - 16, h - 44 );
++			}
++		}
++		CClientWindow::VidInit();
++	}
++
+ 	CMenuBitmap previewBackground;
+ 	CMenuBitmap bitmap;
+ 	CMenuAction priceLabel, priceLabel_;
+diff --git a/3rdparty/mainui_cpp/menus/client/FxPanel.cpp b/3rdparty/mainui_cpp/menus/client/FxPanel.cpp
+new file mode 100644
+index 0000000..b0f7135
+--- /dev/null
++++ b/3rdparty/mainui_cpp/menus/client/FxPanel.cpp
+@@ -0,0 +1,54 @@
++// post processing panel, opened in game with the FX button
++#include "BaseMenu.h"
++#include "ClientWindow.h"
++#include "Slider.h"
++#include "CheckBox.h"
++
++class CClientFxPanel : public CClientWindow
++{
++public:
++	CClientFxPanel() : CClientWindow( "CClientFxPanel" ) { }
++
++	// small panel on the left so the game stays visible
++	void VidInit() override
++	{
++		pos = Point( 20, 130 );
++		size = Size( 540, 560 );
++		CMenuBaseClientWindow::VidInit();
++	}
++
++	void Draw() override
++	{
++		UI_FillRect( m_scPos, m_scSize, PackRGBA( 0, 0, 0, 150 ));
++		CMenuBaseClientWindow::Draw();
++	}
++
++private:
++	void _Init() override;
++	CMenuSlider s[10];
++	CMenuCheckBox c[2];
++};
++
++void CClientFxPanel::_Init()
++{
++	s[0].SetNameAndStatus( "Exposure", "" ); s[0].Setup( -1, 1, 0.05 ); s[0].LinkCvar( "r_exposure" ); s[0].bUpdateImmediately = true; s[0].SetRect( 30, 70, 220, 30 ); AddItem( s[0] );
++	s[1].SetNameAndStatus( "Contrast", "" ); s[1].Setup( 0, 1, 0.05 ); s[1].LinkCvar( "r_contrast" ); s[1].bUpdateImmediately = true; s[1].SetRect( 30, 145, 220, 30 ); AddItem( s[1] );
++	s[2].SetNameAndStatus( "Saturation", "" ); s[2].Setup( 0, 2, 0.05 ); s[2].LinkCvar( "r_saturation" ); s[2].bUpdateImmediately = true; s[2].SetRect( 30, 220, 220, 30 ); AddItem( s[2] );
++	s[3].SetNameAndStatus( "Temperature", "" ); s[3].Setup( -1, 1, 0.05 ); s[3].LinkCvar( "r_temperature" ); s[3].bUpdateImmediately = true; s[3].SetRect( 30, 295, 220, 30 ); AddItem( s[3] );
++	s[4].SetNameAndStatus( "Tint", "" ); s[4].Setup( -1, 1, 0.05 ); s[4].LinkCvar( "r_tint" ); s[4].bUpdateImmediately = true; s[4].SetRect( 30, 370, 220, 30 ); AddItem( s[4] );
++	s[5].SetNameAndStatus( "Tonemap (1 soft, 2 film)", "" ); s[5].Setup( 0, 2, 1 ); s[5].LinkCvar( "r_tonemap" ); s[5].bUpdateImmediately = true; s[5].SetRect( 290, 70, 220, 30 ); AddItem( s[5] );
++	s[6].SetNameAndStatus( "Tonemap amount", "" ); s[6].Setup( 0, 1, 0.05 ); s[6].LinkCvar( "r_tonemap_amount" ); s[6].bUpdateImmediately = true; s[6].SetRect( 290, 145, 220, 30 ); AddItem( s[6] );
++	s[7].SetNameAndStatus( "Bloom", "" ); s[7].Setup( 0, 1, 0.05 ); s[7].LinkCvar( "r_bloom" ); s[7].bUpdateImmediately = true; s[7].SetRect( 290, 220, 220, 30 ); AddItem( s[7] );
++	s[8].SetNameAndStatus( "Vignette", "" ); s[8].Setup( 0, 1, 0.05 ); s[8].LinkCvar( "r_vignette" ); s[8].bUpdateImmediately = true; s[8].SetRect( 290, 295, 220, 30 ); AddItem( s[8] );
++	s[9].SetNameAndStatus( "Motion blur", "" ); s[9].Setup( 0, 0.9, 0.05 ); s[9].LinkCvar( "r_motionblur" ); s[9].bUpdateImmediately = true; s[9].SetRect( 290, 370, 220, 30 ); AddItem( s[9] );
++	c[0].SetNameAndStatus( "Muzzle light", "" ); c[0].LinkCvar( "cl_muzzlelight" ); c[0].bUpdateImmediately = true; c[0].SetCoord( 30, 440 ); AddItem( c[0] );
++	c[1].SetNameAndStatus( "Respawn last guns", "" ); c[1].LinkCvar( "cl_respawn_last" ); c[1].bUpdateImmediately = true; c[1].SetCoord( 290, 440 ); AddItem( c[1] );
++	AddButton( '0', "CLOSE", Point( 30, 510 ), CEventCallback( VoidCb( &CMenuBaseWindow::Hide )));
++}
++
++static void UI_FxPanel_f( void )
++{
++	static CClientFxPanel panel;
++	panel.Show();
++}
++ADD_COMMAND( menu_fx, UI_FxPanel_f );

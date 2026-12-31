@@ -1,0 +1,163 @@
+diff --git a/ref/gl/gl_local.h b/ref/gl/gl_local.h
+index d468614..297e38c 100644
+--- a/ref/gl/gl_local.h
++++ b/ref/gl/gl_local.h
+@@ -819,6 +819,12 @@ extern convar_t r_motionblur;
+ extern convar_t r_bloom;
+ extern convar_t r_contrast;
+ extern convar_t r_vignette;
++extern convar_t r_exposure;
++extern convar_t r_saturation;
++extern convar_t r_temperature;
++extern convar_t r_tint;
++extern convar_t r_tonemap;
++extern convar_t r_tonemap_amount;
+ extern convar_t r_scene_scale;
+ 
+ //
+diff --git a/ref/gl/gl_opengl.c b/ref/gl/gl_opengl.c
+index a32fcc8..af32eac 100644
+--- a/ref/gl/gl_opengl.c
++++ b/ref/gl/gl_opengl.c
+@@ -43,6 +43,12 @@ CVAR_DEFINE_AUTO( r_bloom, "0", FCVAR_GLCONFIG, "bloom glow from 0 to 1" );
+ CVAR_DEFINE_AUTO( r_contrast, "0", FCVAR_GLCONFIG, "extra contrast from 0 to 1" );
+ CVAR_DEFINE_AUTO( r_vignette, "0", FCVAR_GLCONFIG, "dark screen edges from 0 to 1" );
+ CVAR_DEFINE_AUTO( r_motionblur, "0", FCVAR_GLCONFIG, "motion blur strength from 0 (off) to 0.9" );
++CVAR_DEFINE_AUTO( r_exposure, "0", FCVAR_GLCONFIG, "brightness, -1 to 1" );
++CVAR_DEFINE_AUTO( r_saturation, "1", FCVAR_GLCONFIG, "colour saturation, 0 to 2" );
++CVAR_DEFINE_AUTO( r_temperature, "0", FCVAR_GLCONFIG, "-1 cold to 1 warm" );
++CVAR_DEFINE_AUTO( r_tint, "0", FCVAR_GLCONFIG, "-1 green to 1 magenta" );
++CVAR_DEFINE_AUTO( r_tonemap, "0", FCVAR_GLCONFIG, "0 off, 1 soft, 2 film" );
++CVAR_DEFINE_AUTO( r_tonemap_amount, "0.5", FCVAR_GLCONFIG, "tonemap strength, 0 to 1" );
+ CVAR_DEFINE_AUTO( r_large_lightmaps, "0", FCVAR_GLCONFIG|FCVAR_LATCH, "enable larger lightmap atlas textures (might break custom renderer mods)" );
+ CVAR_DEFINE_AUTO( r_scene_scale, "1.0", FCVAR_GLCONFIG, "render the 3D scene at this fraction of the window resolution (0.1 to 8.0), HUD is unaffected" );
+ 
+@@ -1274,6 +1280,12 @@ static void GL_InitCommands( void )
+ 	gEngfuncs.Cvar_RegisterVariable( &r_vignette );
+ 	gEngfuncs.Cvar_RegisterVariable( &r_contrast );
+ 	gEngfuncs.Cvar_RegisterVariable( &r_bloom );
++	gEngfuncs.Cvar_RegisterVariable( &r_exposure );
++	gEngfuncs.Cvar_RegisterVariable( &r_saturation );
++	gEngfuncs.Cvar_RegisterVariable( &r_temperature );
++	gEngfuncs.Cvar_RegisterVariable( &r_tint );
++	gEngfuncs.Cvar_RegisterVariable( &r_tonemap );
++	gEngfuncs.Cvar_RegisterVariable( &r_tonemap_amount );
+ 	gEngfuncs.Cvar_RegisterVariable( &gl_stencilbits );
+ 	gEngfuncs.Cvar_RegisterVariable( &gl_round_down );
+ 	gEngfuncs.Cvar_RegisterVariable( &gl_overbright );
+diff --git a/ref/gl/gl_rmain.c b/ref/gl/gl_rmain.c
+index d57402a..3176a26 100644
+--- a/ref/gl/gl_rmain.c
++++ b/ref/gl/gl_rmain.c
+@@ -1109,6 +1109,85 @@ static void R_PostQuad( float x, float y, float w, float h, float s, float t )
+ 	pglEnd();
+ }
+ 
++static void R_PostCopy( int texture, int format, const int *vp )
++{
++	GL_Bind( XASH_TEXTURE0, texture );
++	pglCopyTexImage2D( GL_TEXTURE_2D, 0, format, vp[0], vp[1], vp[2], vp[3], 0 );
++	pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST );
++	pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
++}
++
++// full screen colour blended onto the frame, no texture
++static void R_PostColor( int src, int dst, float r, float g, float b )
++{
++	pglDisable( GL_TEXTURE_2D );
++	pglBlendFunc( src, dst );
++	pglColor4f( r, g, b, 1.0f );
++	R_PostQuad( 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f );
++	pglEnable( GL_TEXTURE_2D );
++}
++
++// colour grading and tonemap, the frame is only copied when an effect needs it
++static void R_PostGrade( int texture, const int *vp )
++{
++	const float exposure = bound( -1.0f, r_exposure.value, 1.0f );
++	const float saturation = bound( 0.0f, r_saturation.value, 2.0f );
++	const float temp = bound( -1.0f, r_temperature.value, 1.0f );
++	const float tint = bound( -1.0f, r_tint.value, 1.0f );
++	const float amount = bound( 0.0f, r_tonemap_amount.value, 1.0f );
++	const int tonemap = (int)r_tonemap.value;
++
++	if( exposure > 0.0f )
++		R_PostColor( GL_DST_COLOR, GL_ONE, exposure, exposure, exposure );
++	else if( exposure < 0.0f )
++		R_PostColor( GL_ZERO, GL_SRC_COLOR, 1.0f + exposure * 0.7f, 1.0f + exposure * 0.7f, 1.0f + exposure * 0.7f );
++
++	if( temp != 0.0f || tint != 0.0f )
++	{
++		const float m = Q_min( tint, 0.0f ) * 0.2f; // green side lowers red and blue
++		R_PostColor( GL_ZERO, GL_SRC_COLOR, 1.0f - Q_max( -temp, 0.0f ) * 0.25f + m,
++			1.0f - Q_max( tint, 0.0f ) * 0.2f, 1.0f - Q_max( temp, 0.0f ) * 0.25f + m );
++	}
++
++	if( tonemap == 2 && amount > 0.0f )
++	{
++		// film: deeper shadows, then the soft highlight pass below
++		R_PostCopy( texture, GL_RGB, vp );
++		pglBlendFunc( GL_DST_COLOR, GL_ONE_MINUS_SRC_ALPHA );
++		pglColor4f( amount * 0.6f, amount * 0.6f, amount * 0.6f, amount * 0.6f );
++		R_PostQuad( 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f );
++	}
++
++	if( tonemap > 0 && amount > 0.0f )
++	{
++		R_PostCopy( texture, GL_RGB, vp );
++		pglBlendFunc( GL_ONE_MINUS_DST_COLOR, GL_ONE );
++		pglColor4f( amount, amount, amount, 1.0f );
++		R_PostQuad( 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f );
++	}
++
++	if( saturation < 1.0f )
++	{
++		R_PostCopy( texture, GL_LUMINANCE, vp );
++		pglBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
++		pglColor4f( 1.0f, 1.0f, 1.0f, 1.0f - saturation );
++		R_PostQuad( 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f );
++	}
++	else if( saturation > 1.0f )
++	{
++		// colour * (1 + k) - grey * k, subtraction is done on the inverted frame
++		const float k = saturation - 1.0f, sub = k / ( 1.0f + k );
++
++		R_PostCopy( texture, GL_LUMINANCE, vp );
++		R_PostColor( GL_ONE_MINUS_DST_COLOR, GL_ZERO, 1.0f, 1.0f, 1.0f );
++		pglBlendFunc( GL_ONE, GL_ONE );
++		pglColor4f( sub, sub, sub, 1.0f );
++		R_PostQuad( 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f );
++		R_PostColor( GL_ONE_MINUS_DST_COLOR, GL_ZERO, 1.0f, 1.0f, 1.0f );
++		R_PostColor( GL_DST_COLOR, GL_ONE, k, k, k );
++	}
++}
++
+ static void R_PostFX( void )
+ {
+ 	static int texture;
+@@ -1118,7 +1197,10 @@ static void R_PostFX( void )
+ 	int vp[4], i;
+ 	matrix4x4 m;
+ 
+-	if( bloom <= 0.0f && contrast <= 0.0f && vignette <= 0.0f )
++	const qboolean grade = r_exposure.value != 0.0f || r_saturation.value != 1.0f || r_temperature.value != 0.0f
++		|| r_tint.value != 0.0f || r_tonemap.value > 0.0f;
++
++	if( !grade && bloom <= 0.0f && contrast <= 0.0f && vignette <= 0.0f )
+ 		return;
+ 
+ 	if( !texture || !R_GetTexture( texture )->texnum )
+@@ -1186,6 +1268,13 @@ static void R_PostFX( void )
+ 		}
+ 	}
+ 
++	if( grade )
++	{
++		pglEnable( GL_BLEND );
++		R_PostGrade( texture, vp );
++	}
++
++	pglEnable( GL_BLEND );
+ 	pglDisable( GL_TEXTURE_2D );
+ 
+ 	if( contrast > 0.0f )
