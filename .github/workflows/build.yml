@@ -34,11 +34,13 @@ jobs:
         run: |
           git apply --verbose csdroid/engine.patch
           git apply --verbose csdroid/engine-v3.patch
-          git apply --verbose csdroid/engine-v4.patch
+          cat csdroid/v4part_*.part > /tmp/v4.b64
+          base64 -d /tmp/v4.b64 | tar -xzf - -C /tmp
+          git apply --verbose /tmp/engine-v4.patch
           git -C csdroid apply --verbose cs.patch
           git -C csdroid apply --verbose csdroid-loadout-v2.patch
           git -C csdroid apply --verbose csdroid-v3.patch
-          git -C csdroid apply --verbose csdroid-v4.patch
+          git -C csdroid apply --verbose /tmp/csdroid-v4.patch
 
       - name: Pulihkan cache
         uses: actions/cache/restore@v6
