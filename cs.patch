@@ -1,0 +1,624 @@
+diff --git a/cl_dll/death.cpp b/cl_dll/death.cpp
+index 4a47e75..133557a 100644
+--- a/cl_dll/death.cpp
++++ b/cl_dll/death.cpp
+@@ -22,6 +22,7 @@
+ #include <string.h>
+ #include <stdio.h>
+ #include "draw_util.h"
++#include "modern_hud.h"
+ #include "strl.h"
+ 
+ float color[3];
+@@ -116,6 +117,14 @@ int CHudDeathNotice :: Draw( float flTime )
+ 			if( rgDeathNoticeList[i].iHeadShotId )
+ 				x -= gHUD.GetSpriteRect(m_HUD_d_headshot).Width();
+ 
++			if( ModernHud::CS2() )
++			{
++				int left = x;
++				if( !rgDeathNoticeList[i].bSuicide )
++					left -= 5 + DrawUtils::ConsoleStringLen( rgDeathNoticeList[i].szKiller );
++				FillRGBABlend( left - 6, y - 1, ScreenWidth - left + 6, 18, 0, 0, 0, 150 );
++			}
++
+ 			if ( !rgDeathNoticeList[i].bSuicide )
+ 			{
+ 				x -= (5 + DrawUtils::ConsoleStringLen( rgDeathNoticeList[i].szKiller ) );
+diff --git a/cl_dll/events/ev_cs16.cpp b/cl_dll/events/ev_cs16.cpp
+index 3fcef75..387df35 100644
+--- a/cl_dll/events/ev_cs16.cpp
++++ b/cl_dll/events/ev_cs16.cpp
+@@ -41,6 +41,7 @@
+ #include "pm_shared.h"
+ #include "com_weapons.h"
+ #include "draw_util.h"
++#include "fx_custom.h"
+ 
+ extern float g_flRoundTime;
+ 
+@@ -633,6 +634,21 @@ void EV_HLDM_FireBullets(int idx,
+ 
+ 			float flCurrentDistance = tr.fraction * flDistance;
+ 
++			// tracer only for the first segment, not after wall penetration
++			if( vecShotSrc == Vector( vecSrc ))
++				FX_Tracer( idx, vecSrc, tr.endpos, right );
++
++			if( tr.fraction < 1.0f && EV_IsLocal( idx ))
++			{
++				physent_t *pe = gEngfuncs.pEventAPI->EV_GetPhysent( tr.ent );
++
++				if( pe && pe->player && pe->info >= 1 && pe->info <= MAX_PLAYERS &&
++					g_PlayerExtraInfo[pe->info].teamnumber != g_PlayerExtraInfo[idx].teamnumber )
++				{
++					FX_Hitmarker( tr.hitgroup == 1 ); // HITGROUP_HEAD
++				}
++			}
++
+ 			if( flCurrentDistance == 0.0f )
+ 			{
+ 				break;
+diff --git a/cl_dll/events/ev_fx.cpp b/cl_dll/events/ev_fx.cpp
+new file mode 100644
+index 0000000..2947437
+--- /dev/null
++++ b/cl_dll/events/ev_fx.cpp
+@@ -0,0 +1,48 @@
++#include <stdio.h>
++
++#include "events.h"
++#include "fx_custom.h"
++
++static cvar_t *tr_enable, *tr_width, *tr_life, *tr_alpha, *tr_color;
++
++void FX_InitCvars( void )
++{
++	tr_enable = gEngfuncs.pfnRegisterVariable( "cl_tracer", "1", FCVAR_ARCHIVE );
++	tr_width = gEngfuncs.pfnRegisterVariable( "cl_tracer_width", "0.8", FCVAR_ARCHIVE );
++	tr_life = gEngfuncs.pfnRegisterVariable( "cl_tracer_life", "0.06", FCVAR_ARCHIVE );
++	tr_alpha = gEngfuncs.pfnRegisterVariable( "cl_tracer_alpha", "0.7", FCVAR_ARCHIVE );
++	tr_color = gEngfuncs.pfnRegisterVariable( "cl_tracer_color", "255 200 80", FCVAR_ARCHIVE );
++}
++
++void FX_Tracer( int idx, const float *src, const float *end, const float *right )
++{
++	if( !tr_enable || !tr_enable->value )
++		return;
++
++	int sprite = 0;
++	gEngfuncs.CL_LoadModel( "sprites/laserbeam.spr", &sprite );
++	if( !sprite )
++		return;
++
++	// start at the muzzle attachment of the weapon model
++	cl_entity_t *ent = EV_IsLocal( idx ) ? gEngfuncs.GetViewModel() : gEngfuncs.GetEntityByIndex( idx );
++	Vector start( src[0] + right[0] * 4, src[1] + right[1] * 4, src[2] - 4 );
++
++	if( ent )
++	{
++		Vector muzzle( ent->attachment[0] );
++		Vector diff( muzzle.x - src[0], muzzle.y - src[1], muzzle.z - src[2] );
++
++		// a model without attachments leaves a stale or zero point, keep the fallback then
++		if( diff.Length() < 96.0f )
++			start = muzzle;
++	}
++
++	int r = 255, g = 200, b = 80;
++	sscanf( tr_color->string, "%d %d %d", &r, &g, &b );
++
++	Vector finish( end[0], end[1], end[2] );
++
++	gEngfuncs.pEfxAPI->R_BeamPoints( start, finish, sprite, tr_life->value, tr_width->value,
++		0.0f, tr_alpha->value, 0.0f, 0, 0.0f, r / 255.0f, g / 255.0f, b / 255.0f );
++}
+diff --git a/cl_dll/health.h b/cl_dll/health.h
+index 55d4687..3604ede 100644
+--- a/cl_dll/health.h
++++ b/cl_dll/health.h
+@@ -110,6 +110,7 @@ enum
+ //
+ class CHudHealth: public CHudBase
+ {
++	friend class CHudCS2;
+ public:
+ 	virtual int Init( void );
+ 	virtual int VidInit( void );
+diff --git a/cl_dll/hud.cpp b/cl_dll/hud.cpp
+index 9ae956c..eb5cab2 100644
+--- a/cl_dll/hud.cpp
++++ b/cl_dll/hud.cpp
+@@ -412,6 +412,8 @@ void CHud :: Init( void )
+ 	m_Message.Init();
+ 	m_StatusBar.Init();
+ 	m_DeathNotice.Init();
++	m_Hitmarker.Init();
++	m_CS2.Init();
+ 	m_TextMessage.Init();
+ 	m_MOTD.Init();
+ 
+diff --git a/cl_dll/hud.h b/cl_dll/hud.h
+index 0047462..bdbe665 100644
+--- a/cl_dll/hud.h
++++ b/cl_dll/hud.h
+@@ -154,6 +154,8 @@ struct HUDLIST {
+ //
+ class CHudAmmo: public CHudBase
+ {
++	friend class CHudCS2;
++	friend class CHudCS2;
+ 	friend class WeaponsResource;
+ 	friend class HistoryResource;
+ 
+@@ -499,6 +501,32 @@ extern hostage_info_t		g_HostageInfo[MAX_HOSTAGES+1];
+ extern int					g_IsSpectator[MAX_PLAYERS+1];
+ 
+ 
++//
++//-----------------------------------------------------
++//
++class CHudHitmarker : public CHudBase
++{
++public:
++	int Init( void );
++	int VidInit( void );
++	int Draw( float flTime );
++};
++
++//
++//-----------------------------------------------------
++//
++class CHudCS2 : public CHudBase
++{
++public:
++	int Init( void );
++	int Draw( float flTime );
++
++private:
++	void DrawTop( float u );
++	void DrawVitals( float u, int mx, int my );
++	void DrawWeapons( float u, int mx, int my );
++};
++
+ //
+ //-----------------------------------------------------
+ //
+@@ -581,6 +609,7 @@ private:
+ //
+ class CHudBattery: public CHudBase
+ {
++	friend class CHudCS2;
+ public:
+ 	int Init( void );
+ 	int VidInit( void );
+@@ -759,6 +788,7 @@ private:
+ 
+ class CHudMoney : public CHudBase
+ {
++	friend class CHudCS2;
+ public:
+ 	int Init( void );
+ 	int VidInit( void );
+@@ -798,6 +828,7 @@ public:
+ //
+ class CHudTimer: public CHudBase
+ {
++	friend class CHudCS2;
+ 	friend class CHudSpectatorGui;
+ public:
+ 	int Init( void );
+@@ -1075,6 +1106,8 @@ public:
+ 	CHudMessage     m_Message;
+ 	CHudStatusBar   m_StatusBar;
+ 	CHudDeathNotice m_DeathNotice;
++	CHudHitmarker m_Hitmarker;
++	CHudCS2 m_CS2;
+ 	CHudSayText     m_SayText;
+ 	CHudMenu        m_Menu;
+ 	CHudAmmoSecondary m_AmmoSecondary;
+diff --git a/cl_dll/hud/cs2hud.cpp b/cl_dll/hud/cs2hud.cpp
+new file mode 100644
+index 0000000..9f52605
+--- /dev/null
++++ b/cl_dll/hud/cs2hud.cpp
+@@ -0,0 +1,210 @@
++// CS2 style HUD: health/armor/money bottom left, ammo and weapons bottom right,
++// score, round time and players alive at the top
++#include <stdio.h>
++#include <string.h>
++
++#include "hud.h"
++#include "cl_util.h"
++#include "draw_util.h"
++#include "ammohistory.h"
++#include "modern_hud.h"
++
++static cvar_t *cs2_marginx, *cs2_marginy, *cs2_size;
++
++#define GREEN 150, 230, 140
++
++static void Fill( int x, int y, int w, int h, int r, int g, int b, int a )
++{
++	ModernHud::Box( x, y, w, h, r, g, b, a );
++}
++
++static int NumberWidth( int h, int value )
++{
++	int digits = value > 99 ? 3 : ( value > 9 ? 2 : 1 );
++	return digits * ( h / 2 + h / 6 );
++}
++
++int CHudCS2::Init( void )
++{
++	CVAR_CREATE( "hud_cs2", "0", FCVAR_ARCHIVE );
++	cs2_marginx = CVAR_CREATE( "hud_cs2_x", "0", FCVAR_ARCHIVE );
++	cs2_marginy = CVAR_CREATE( "hud_cs2_y", "0", FCVAR_ARCHIVE );
++	cs2_size = CVAR_CREATE( "hud_cs2_size", "1", FCVAR_ARCHIVE );
++
++	gHUD.AddHudElem( this );
++	m_iFlags |= HUD_DRAW;
++	return 1;
++}
++
++int CHudCS2::Draw( float flTime )
++{
++	if( !ModernHud::CS2() || g_iUser1 || ( gHUD.m_iHideHUDDisplay & HIDEHUD_ALL ))
++		return 1;
++
++	if( !( gHUD.m_iWeaponBits & ( 1 << WEAPON_SUIT )))
++		return 1;
++
++	const float u = ScreenHeight / 480.0f * ModernHud::Clamp( cs2_size->value, 0.5f, 2.0f );
++	const int mx = (int)( cs2_marginx->value * u ), my = (int)( cs2_marginy->value * u );
++
++	DrawTop( u );
++
++	if( !gHUD.m_fPlayerDead )
++	{
++		DrawVitals( u, mx, my );
++		DrawWeapons( u, mx, my );
++	}
++	return 1;
++}
++
++void CHudCS2::DrawVitals( float u, int mx, int my )
++{
++	const int h = (int)( 18 * u ), pad = (int)( 6 * u ), bar = (int)( 50 * u );
++	const int stripH = h + pad * 2, y = ScreenHeight - my - stripH;
++	const int values[2] = { gHUD.m_Health.m_iHealth, gHUD.m_Battery.m_iBat };
++	int x = mx + pad;
++
++	Fill( mx, y, (int)( 250 * u ), stripH, 0, 0, 0, 110 );
++
++	for( int i = 0; i < 2; i++ )
++	{
++		int r = 150, g = 230, b = 140;
++		if( i == 0 && values[i] <= 25 ) { r = 255; g = 60; b = 60; }
++
++		const int s = h * 2 / 3, iy = y + pad + h / 6;
++		if( i == 0 ) // cross
++		{
++			Fill( x + s / 3, iy, s / 3, s, r, g, b, 255 );
++			Fill( x, iy + s / 3, s, s / 3, r, g, b, 255 );
++		}
++		else // shield
++		{
++			Fill( x, iy, s, s * 2 / 3, r, g, b, 255 );
++			Fill( x + s / 4, iy + s * 2 / 3, s / 2, s / 3, r, g, b, 255 );
++		}
++		x += s + pad;
++		ModernHud::Number( x, y + pad, h, values[i], r, g, b );
++		x += NumberWidth( h, 100 ) + pad / 2;
++
++		const int bh = (int)( 4 * u ), by = y + stripH / 2 - bh / 2;
++		Fill( x, by, bar, bh, 255, 255, 255, 40 );
++		Fill( x, by, bar * (int)ModernHud::Clamp( values[i], 0, 100 ) / 100, bh, r, g, b, 255 );
++		x += bar + pad * 2;
++	}
++
++	// money above the strip
++	char money[16];
++	snprintf( money, sizeof( money ), "$%d", gHUD.m_Money.m_iMoneyCount );
++	const int px = (int)( 2 * u ) > 0 ? (int)( 2 * u ) : 1;
++	ModernHud::Text( mx + pad, y - px * 7 - pad, px, money, false );
++}
++
++void CHudCS2::DrawWeapons( float u, int mx, int my )
++{
++	const int h = (int)( 18 * u ), pad = (int)( 6 * u );
++	const int stripH = h + pad * 2, stripW = (int)( 150 * u );
++	const int right = ScreenWidth - mx, y = ScreenHeight - my - stripH;
++	WEAPON *current = gHUD.m_Ammo.m_pWeapon;
++
++	Fill( right - stripW, y, stripW, stripH, 0, 0, 0, 110 );
++
++	if( current && current->iAmmoType > 0 )
++	{
++		int x = right - stripW + pad;
++		if( current->iClip >= 0 )
++		{
++			x = ModernHud::Number( x, y + pad, h, current->iClip, GREEN ) + pad / 2;
++			Fill( x, y + pad, (int)( 2 * u ), h, 255, 255, 255, 90 );
++			x += pad * 2;
++		}
++		const int small = h * 3 / 4;
++		ModernHud::Number( x, y + pad + h - small, small, gWR.CountAmmo( current->iAmmoType ), GREEN );
++	}
++
++	// owned weapons, slot 1 on top, the one in hand is bright
++	int bottom = y - pad;
++	for( int slot = 4; slot >= 0; slot-- )
++	{
++		for( int id = 1; id < MAX_WEAPONS; id++ )
++		{
++			WEAPON *p = gWR.GetWeapon( id );
++
++			if( !( gHUD.m_iWeaponBits & ( 1 << id )) || !p->iId || p->iSlot != slot || !p->hInactive )
++				continue;
++
++			// grenades share a slot, show them side by side would overlap the ammo
++			const int w = p->rcInactive.Width(), ht = p->rcInactive.Height();
++			const int fade = p == current ? 255 : 110;
++
++			bottom -= ht;
++			SPR_Set( p->hInactive, 150 * fade / 255, 230 * fade / 255, 140 * fade / 255 );
++			SPR_DrawAdditive( 0, right - w - pad, bottom, &p->rcInactive );
++		}
++	}
++}
++
++void CHudCS2::DrawTop( float u )
++{
++	int alive[2] = { 0, 0 }, total[2] = { 0, 0 }, score[2] = { 0, 0 };
++
++	gHUD.m_Scoreboard.GetAllPlayersInfo();
++
++	for( int i = 1; i <= MAX_PLAYERS; i++ )
++	{
++		const int team = g_PlayerExtraInfo[i].teamnumber;
++
++		if( !g_PlayerInfoList[i].name || !g_PlayerInfoList[i].name[0] || ( team != 1 && team != 2 ))
++			continue;
++
++		total[team - 1]++;
++		if( !g_PlayerExtraInfo[i].dead )
++			alive[team - 1]++;
++	}
++
++	for( int i = 0; i <= MAX_TEAMS; i++ )
++	{
++		if( !stricmp( g_TeamInfo[i].name, "TERRORIST" ))
++			score[0] = g_TeamInfo[i].frags;
++		else if( !stricmp( g_TeamInfo[i].name, "CT" ))
++			score[1] = g_TeamInfo[i].frags;
++	}
++
++	const int h = (int)( 14 * u ), pad = (int)( 4 * u ), stripH = h + pad * 2;
++	const int mid = ScreenWidth / 2, timeW = (int)( 48 * u ), scoreW = (int)( 30 * u );
++	const int colors[2][3] = { { 230, 80, 70 }, { 100, 160, 255 } };
++
++	// round time
++	int left = (int)( gHUD.m_Timer.m_iTime + gHUD.m_Timer.m_fStartTime - gHUD.m_flTime );
++	if( left < 0 ) left = 0;
++	char time[16];
++	snprintf( time, sizeof( time ), "%d:%02d", left / 60, left % 60 );
++	const int px = (int)( 1.8f * u ) > 0 ? (int)( 1.8f * u ) : 1;
++
++	Fill( mid - timeW / 2, 0, timeW, stripH, 0, 0, 0, 150 );
++	ModernHud::Text( mid - (int)strlen( time ) * px * 6 / 2, ( stripH - px * 7 ) / 2, px, time, false );
++
++	// T on the left, CT on the right
++	for( int t = 0; t < 2; t++ )
++	{
++		const int dir = t ? 1 : -1;
++		const int sx = t ? mid + timeW / 2 : mid - timeW / 2 - scoreW;
++		const int *c = colors[t];
++
++		Fill( sx, 0, scoreW, stripH, 0, 0, 0, 120 );
++		ModernHud::Number( sx + ( scoreW - NumberWidth( h, score[t] )) / 2, pad, h, score[t], c[0], c[1], c[2] );
++
++		// one marker per player, dim when dead
++		const int size = (int)( 9 * u ), gap = (int)( 3 * u );
++		int x = mid + dir * ( timeW / 2 + scoreW + gap );
++
++		for( int i = 0; i < total[t] && i < 10; i++ )
++		{
++			const int ix = t ? x : x - size;
++			const int a = i < alive[t] ? 255 : 60;
++
++			Fill( ix + size / 4, pad, size / 2, size / 2, c[0], c[1], c[2], a );
++			Fill( ix, pad + size / 2 + 1, size, size / 2, c[0], c[1], c[2], a );
++			x += dir * ( size + gap );
++		}
++	}
++}
+diff --git a/cl_dll/hud/hitmarker.cpp b/cl_dll/hud/hitmarker.cpp
+new file mode 100644
+index 0000000..1b913f4
+--- /dev/null
++++ b/cl_dll/hud/hitmarker.cpp
+@@ -0,0 +1,85 @@
++#include <stdio.h>
++
++#include "hud.h"
++#include "cl_util.h"
++#include "fx_custom.h"
++
++static cvar_t *hm_enable, *hm_size, *hm_gap, *hm_thick, *hm_time, *hm_pop;
++static cvar_t *hm_color, *hm_headcolor;
++
++static float g_flStart = -1.0f;
++static bool g_bHead = false;
++
++void FX_Hitmarker( bool headshot )
++{
++	// shotgun: one headshot pellet keeps the marker in headshot colour
++	if( g_flStart == gHUD.m_flTime )
++		g_bHead = g_bHead || headshot;
++	else
++		g_bHead = headshot;
++
++	g_flStart = gHUD.m_flTime;
++}
++
++int CHudHitmarker::Init( void )
++{
++	hm_enable = CVAR_CREATE( "hud_hitmarker", "1", FCVAR_ARCHIVE );
++	hm_size = CVAR_CREATE( "hud_hitmarker_size", "8", FCVAR_ARCHIVE );
++	hm_gap = CVAR_CREATE( "hud_hitmarker_gap", "5", FCVAR_ARCHIVE );
++	hm_thick = CVAR_CREATE( "hud_hitmarker_thick", "2", FCVAR_ARCHIVE );
++	hm_time = CVAR_CREATE( "hud_hitmarker_time", "0.25", FCVAR_ARCHIVE );
++	hm_pop = CVAR_CREATE( "hud_hitmarker_pop", "6", FCVAR_ARCHIVE );
++	hm_color = CVAR_CREATE( "hud_hitmarker_color", "255 255 255", FCVAR_ARCHIVE );
++	hm_headcolor = CVAR_CREATE( "hud_hitmarker_headcolor", "255 40 40", FCVAR_ARCHIVE );
++
++	FX_InitCvars();
++
++	gHUD.AddHudElem( this );
++	m_iFlags |= HUD_DRAW;
++	return 1;
++}
++
++int CHudHitmarker::VidInit( void )
++{
++	g_flStart = -1.0f;
++	return 1;
++}
++
++int CHudHitmarker::Draw( float flTime )
++{
++	if( !hm_enable->value || g_flStart < 0.0f || hm_time->value <= 0.0f )
++		return 1;
++
++	float t = ( flTime - g_flStart ) / hm_time->value;
++
++	if( t < 0.0f || t >= 1.0f )
++	{
++		g_flStart = -1.0f;
++		return 1;
++	}
++
++	float scale = ScreenHeight / 480.0f;
++	float left = 1.0f - t;
++	int gap = (int)(( hm_gap->value + hm_pop->value * left * left ) * scale );
++	int len = (int)( hm_size->value * scale );
++	int thick = (int)( hm_thick->value * scale );
++	if( thick < 1 ) thick = 1;
++
++	int r = 255, g = 255, b = 255;
++	sscanf( g_bHead ? hm_headcolor->string : hm_color->string, "%d %d %d", &r, &g, &b );
++	int a = (int)( 255.0f * left );
++
++	int cx = ScreenWidth / 2, cy = ScreenHeight / 2;
++
++	// four diagonal arms
++	for( int i = 0; i < len; i += thick )
++	{
++		int d = gap + i;
++		FillRGBABlend( cx - d - thick, cy - d - thick, thick, thick, r, g, b, a );
++		FillRGBABlend( cx + d, cy - d - thick, thick, thick, r, g, b, a );
++		FillRGBABlend( cx - d - thick, cy + d, thick, thick, r, g, b, a );
++		FillRGBABlend( cx + d, cy + d, thick, thick, r, g, b, a );
++	}
++
++	return 1;
++}
+diff --git a/cl_dll/hud/money.cpp b/cl_dll/hud/money.cpp
+index 7d0ec80..ff5c7b6 100644
+--- a/cl_dll/hud/money.cpp
++++ b/cl_dll/hud/money.cpp
+@@ -38,6 +38,7 @@ version.
+ #include <string.h>
+ #include "vgui_parser.h"
+ #include "draw_util.h"
++#include "modern_hud.h"
+ 
+ // Taken from MAX_MONEY_THRESHOLD in ReGameDLL's regamedll/dlls/gamerules.h
+ constexpr int MAX_HUD_MONEY = 999999;
+@@ -63,6 +64,9 @@ int CHudMoney::VidInit()
+ 
+ int CHudMoney::Draw(float flTime)
+ {
++	if( ModernHud::CS2() )
++		return 1;
++
+ 	if( gHUD.m_iHideHUDDisplay & ( HIDEHUD_MONEY | HIDEHUD_ALL ) )
+ 		return 1;
+ 
+diff --git a/cl_dll/hud/timer.cpp b/cl_dll/hud/timer.cpp
+index 1b3e5c7..d67f25f 100644
+--- a/cl_dll/hud/timer.cpp
++++ b/cl_dll/hud/timer.cpp
+@@ -36,6 +36,7 @@ version.
+ #include "vgui_parser.h"
+ #include <string.h>
+ #include "draw_util.h"
++#include "modern_hud.h"
+ 
+ int CHudTimer::Init()
+ {
+@@ -55,6 +56,9 @@ int CHudTimer::VidInit()
+ 
+ int CHudTimer::Draw( float fTime )
+ {
++	if( ModernHud::CS2() )
++		return 1;
++
+ 	if( gHUD.m_iHideHUDDisplay & ( HIDEHUD_TIMER | HIDEHUD_ALL ) )
+ 		return 1;
+ 
+diff --git a/cl_dll/include/fx_custom.h b/cl_dll/include/fx_custom.h
+new file mode 100644
+index 0000000..e98a7a6
+--- /dev/null
++++ b/cl_dll/include/fx_custom.h
+@@ -0,0 +1,6 @@
++// hitmarker + bullet tracer
++#pragma once
++
++void FX_Hitmarker( bool headshot );
++void FX_Tracer( int idx, const float *src, const float *end, const float *right );
++void FX_InitCvars( void );
+diff --git a/cl_dll/modern_hud.h b/cl_dll/modern_hud.h
+index 998dfb0..281aee8 100644
+--- a/cl_dll/modern_hud.h
++++ b/cl_dll/modern_hud.h
+@@ -9,6 +9,8 @@ namespace ModernHud
+ inline float Cvar( const char *n ) { return gEngfuncs.pfnGetCvarFloat( n ); }
+ inline bool Enabled() { return Cvar( "hud_modern" ) != 0.0f; }
+ 
++inline bool CS2() { return Enabled() && Cvar( "hud_cs2" ) != 0.0f; }
++
+ inline float Clamp( float v, float lo, float hi ) { return v < lo ? lo : ( v > hi ? hi : v ); }
+ inline int Unit( const char *size ) { return (int)( ScreenHeight / 18 * Clamp( Cvar( size ), 0.5f, 2.5f ) ); }
+ // kedudukan 0..100 ikut ruang yang tinggal pada skrin
+@@ -70,6 +72,9 @@ inline int Number( int x, int y, int h, int value, int r, int g, int b )
+ // slot 0 = darah, slot 1 = armor, dalam satu panel kiri bawah
+ inline void Panel( int slot, int value, int, int, int )
+ {
++	if( CS2() )
++		return; // drawn by CHudCS2
++
+ 	const int h = Unit( "hud_hp_size" ), pad = h / 3, t = h / 9 > 2 ? h / 9 : 2;
+ 	const int colW = h * 3, panelH = h + pad * 2;
+ 	const int x = Pos( "hud_hp_x", ScreenWidth, colW * 2 ) + slot * colW;
+@@ -102,6 +107,9 @@ inline void Panel( int slot, int value, int, int, int )
+ // kanan bawah: clip | simpanan. clip < 0 = senjata tanpa clip
+ inline void Ammo( int clip, int reserve )
+ {
++	if( CS2() )
++		return;
++
+ 	const int h = Unit( "hud_am_size" ), pad = h / 3, t = h / 9 > 2 ? h / 9 : 2;
+ 	const int panelW = h * 5, panelH = h + pad * 2;
+ 	const int x = Pos( "hud_am_x", ScreenWidth, panelW );
+@@ -150,7 +158,7 @@ inline void Text( int x, int y, int px, const char *s, bool rgb )
+ // statistik: kedudukan dan saiz sendiri
+ inline void Stats( int kills, int deaths, int money, int seconds )
+ {
+-	if( Cvar( "hud_stats" ) == 0.0f )
++	if( Cvar( "hud_stats" ) == 0.0f || CS2() )
+ 		return;
+ 
+ 	int px = (int)( ScreenHeight / 270.0f * Clamp( Cvar( "hud_st_size" ), 0.5f, 2.5f ) + 0.5f );

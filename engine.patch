@@ -1,0 +1,190 @@
+diff --git a/engine/client/cl_main.c b/engine/client/cl_main.c
+index 4bd24e0..44e6060 100644
+--- a/engine/client/cl_main.c
++++ b/engine/client/cl_main.c
+@@ -4077,6 +4077,7 @@ static void CL_InitLocal( void )
+ 	Cvar_RegisterVariable( &ui_renderworld );
+ 	Cvar_RegisterVariable( &cl_maxframetime );
+ 	Cvar_RegisterVariable( &cl_fixmodelinterpolationartifacts );
++	Cvar_RegisterVariable( &cl_aspect );
+ 
+ 	// server commands
+ 	Cmd_AddCommand( "noclip", NULL, "enable or disable no clipping mode" );
+diff --git a/engine/client/cl_view.c b/engine/client/cl_view.c
+index 8272c8a..0cfa186 100644
+--- a/engine/client/cl_view.c
++++ b/engine/client/cl_view.c
+@@ -22,6 +22,8 @@ GNU General Public License for more details.
+ #include "input.h" // touch
+ #include "platform/platform.h" // GL_UpdateSwapInterval
+ 
++CVAR_DEFINE_AUTO( cl_aspect, "0", FCVAR_ARCHIVE, "force view aspect ratio (e.g. 1.333), 0 to disable" );
++
+ // HACKHACK: make ref params static
+ // not really critical but allows client.dll to take address of refdef and don't trigger ASan
+ static ref_params_t rp;
+@@ -317,6 +319,10 @@ static void V_GetRefParams( ref_params_t *fd, ref_viewpass_t *rvp )
+ 	if( refState.wideScreen && r_adjust_fov.value )
+ 		V_AdjustFov( &rvp->fov_x, &rvp->fov_y, clgame.viewport[2], clgame.viewport[3], false );
+ 
++	// custom aspect ratio, e.g. 1.333 = 4:3, 0 = off
++	if( cl_aspect.value >= 1.0f )
++		rvp->fov_x = 2.0f * atan( tan( rvp->fov_y * M_PI_F / 360.0f ) * cl_aspect.value ) * 360.0f / M_PI_F;
++
+ 	rvp->flags = 0;
+ 
+ 	if( fd->onlyClientDraw )
+diff --git a/engine/client/client.h b/engine/client/client.h
+index a91bc1d..835c17d 100644
+--- a/engine/client/client.h
++++ b/engine/client/client.h
+@@ -1181,6 +1181,7 @@ void CL_ReadLineFile_f( void );
+ // console.c
+ //
+ extern convar_t con_fontsize;
++extern convar_t	cl_aspect;
+ int Con_Visible( void );
+ qboolean Con_FixedFont( void );
+ void Con_VidInit( void );
+diff --git a/ref/gl/gl_local.h b/ref/gl/gl_local.h
+index 1a9b439..a0702d1 100644
+--- a/ref/gl/gl_local.h
++++ b/ref/gl/gl_local.h
+@@ -815,6 +815,7 @@ extern convar_t r_ripple;
+ extern convar_t r_ripple_updatetime;
+ extern convar_t r_ripple_spawntime;
+ extern convar_t r_large_lightmaps;
++extern convar_t r_motionblur;
+ extern convar_t r_scene_scale;
+ 
+ //
+diff --git a/ref/gl/gl_opengl.c b/ref/gl/gl_opengl.c
+index 9163182..2a07ebd 100644
+--- a/ref/gl/gl_opengl.c
++++ b/ref/gl/gl_opengl.c
+@@ -39,6 +39,7 @@ CVAR_DEFINE( r_vbo_overbrightmode, "gl_vbo_overbrightmode", "0", FCVAR_GLCONFIG,
+ CVAR_DEFINE_AUTO( r_ripple, "0", FCVAR_GLCONFIG, "enable software-like water texture ripple simulation" );
+ CVAR_DEFINE_AUTO( r_ripple_updatetime, "0.05", FCVAR_GLCONFIG, "how fast ripple simulation is" );
+ CVAR_DEFINE_AUTO( r_ripple_spawntime, "0.1", FCVAR_GLCONFIG, "how fast new ripples spawn" );
++CVAR_DEFINE_AUTO( r_motionblur, "0", FCVAR_GLCONFIG, "motion blur strength from 0 (off) to 0.9" );
+ CVAR_DEFINE_AUTO( r_large_lightmaps, "0", FCVAR_GLCONFIG|FCVAR_LATCH, "enable larger lightmap atlas textures (might break custom renderer mods)" );
+ CVAR_DEFINE_AUTO( r_scene_scale, "1.0", FCVAR_GLCONFIG, "render the 3D scene at this fraction of the window resolution (0.1 to 8.0), HUD is unaffected" );
+ 
+@@ -1266,6 +1267,7 @@ static void GL_InitCommands( void )
+ 	gEngfuncs.Cvar_RegisterVariable( &gl_test );
+ 	gEngfuncs.Cvar_RegisterVariable( &gl_wireframe );
+ 	gEngfuncs.Cvar_RegisterVariable( &gl_msaa );
++	gEngfuncs.Cvar_RegisterVariable( &r_motionblur );
+ 	gEngfuncs.Cvar_RegisterVariable( &gl_stencilbits );
+ 	gEngfuncs.Cvar_RegisterVariable( &gl_round_down );
+ 	gEngfuncs.Cvar_RegisterVariable( &gl_overbright );
+diff --git a/ref/gl/gl_rmain.c b/ref/gl/gl_rmain.c
+index 37845a2..d8446f3 100644
+--- a/ref/gl/gl_rmain.c
++++ b/ref/gl/gl_rmain.c
+@@ -1088,6 +1088,94 @@ void R_SetupRefParams( const ref_viewpass_t *rvp )
+ 	RI.farClip = 0;
+ }
+ 
++#ifndef GL_VIEWPORT
++#define GL_VIEWPORT 0x0BA2
++#endif
++
++/*
++===============
++R_MotionBlur
++
++blend the previous frame over the current 3D view, the HUD stays sharp
++===============
++*/
++static void R_MotionBlur( void )
++{
++	static int texture, width, height;
++	static double lasttime;
++	int vp[4];
++
++	if( r_motionblur.value <= 0.0f )
++	{
++		width = height = 0;
++		return;
++	}
++
++	if( !texture || !R_GetTexture( texture )->texnum )
++	{
++		texture = GL_CreateTexture( "*motionblur", 4, 4, NULL, TF_IMAGE );
++		width = height = 0;
++	}
++
++	pglGetIntegerv( GL_VIEWPORT, vp );
++	GL_Bind( XASH_TEXTURE0, texture );
++
++	// same frame rate independent strength, and no stale frame after a pause or map change
++	double delta = gp_cl->time - lasttime;
++	lasttime = gp_cl->time;
++
++	if( vp[2] == width && vp[3] == height && delta > 0.0 && delta < 0.25 )
++	{
++		float alpha = pow( bound( 0.0f, r_motionblur.value, 0.9f ), delta * 60.0 );
++		matrix4x4 m;
++
++		Matrix4x4_CreateOrtho( m, 0, 1, 0, 1, -1, 1 );
++		pglMatrixMode( GL_PROJECTION );
++		GL_LoadMatrix( m );
++		Matrix4x4_LoadIdentity( m );
++		pglMatrixMode( GL_MODELVIEW );
++		GL_LoadMatrix( m );
++
++		GL_Cull( GL_NONE );
++		pglDisable( GL_DEPTH_TEST );
++		pglDepthMask( GL_FALSE );
++		pglDisable( GL_ALPHA_TEST );
++		pglDisable( GL_FOG );
++		pglEnable( GL_BLEND );
++		pglBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
++		pglTexEnvi( GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE );
++		pglColor4f( 1.0f, 1.0f, 1.0f, alpha );
++
++		pglBegin( GL_QUADS );
++			pglTexCoord2f( 0.0f, 0.0f );
++			pglVertex2f( 0.0f, 0.0f );
++			pglTexCoord2f( 1.0f, 0.0f );
++			pglVertex2f( 1.0f, 0.0f );
++			pglTexCoord2f( 1.0f, 1.0f );
++			pglVertex2f( 1.0f, 1.0f );
++			pglTexCoord2f( 0.0f, 1.0f );
++			pglVertex2f( 0.0f, 1.0f );
++		pglEnd();
++
++		pglColor4f( 1.0f, 1.0f, 1.0f, 1.0f );
++		pglDisable( GL_BLEND );
++		pglEnable( GL_DEPTH_TEST );
++		pglDepthMask( GL_TRUE );
++		GL_Cull( GL_FRONT );
++	}
++
++	// keep this frame for the next one
++	if( vp[2] != width || vp[3] != height )
++	{
++		width = vp[2];
++		height = vp[3];
++		pglCopyTexImage2D( GL_TEXTURE_2D, 0, GL_RGB, vp[0], vp[1], width, height, 0 );
++		pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST );
++		pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
++	}
++	else pglCopyTexSubImage2D( GL_TEXTURE_2D, 0, 0, 0, vp[0], vp[1], width, height );
++}
++
+ /*
+ ===============
+ R_RenderFrame
+@@ -1125,7 +1213,9 @@ void R_RenderFrame( const ref_viewpass_t *rvp )
+ 	tr.realframecount++; // right called after viewmodel events
+ 	R_RenderScene();
+ 
+-	return;
++	// main game view only, not cubemaps or menu previews
++	if( FBitSet( RI.rvp.flags, RF_DRAW_WORLD ) && !FBitSet( RI.rvp.flags, RF_DRAW_CUBEMAP|RF_ONLY_CLIENTDRAW ))
++		R_MotionBlur();
+ }
+ 
+ #if XASH_WIN32
