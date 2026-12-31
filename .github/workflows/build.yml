@@ -20,7 +20,7 @@ jobs:
       - name: Checkout Xash3D FWGS
         uses: actions/checkout@v5
         with:
-          repository: FWGS/xash3d-fwgs
+          repository: adamseg83-dev/Xashdroid
           submodules: recursive
 
       # Branch yang dipilih masa Run workflow, jadi code yang diubah turut dibuild
@@ -29,6 +29,11 @@ jobs:
         with:
           path: csdroid
           submodules: recursive
+
+      - name: Pasang patch
+        run: |
+          git apply --verbose csdroid/engine.patch
+          git -C csdroid apply --verbose cs.patch
 
       - name: Pulihkan cache
         uses: actions/cache/restore@v6
@@ -122,21 +127,6 @@ jobs:
           }
           '''
           game.write_text(src.replace(mark, fix + mark, 1))
-          PY
-
-      - name: Aspect ratio dalam engine
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          f = Path('engine/client/cl_view.c')
-          s = f.read_text()
-          mark = 'rvp->flags = 0;'
-          assert mark in s
-          fix = '''if( Cvar_VariableValue( "cl_aspect" ) >= 1.0f )
-          rvp->fov_x = 2.0f * atan( tan( rvp->fov_y * M_PI_F / 360.0f )
-          * Cvar_VariableValue( "cl_aspect" )) * 360.0f / M_PI_F;
-          '''
-          f.write_text(s.replace(mark, fix + mark, 1))
           PY
 
       - name: Sediakan SDK, NDK, SDL
