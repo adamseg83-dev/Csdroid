@@ -33,8 +33,10 @@ jobs:
       - name: Pasang patch
         run: |
           git apply --verbose csdroid/engine.patch
+          git apply --verbose csdroid/engine-v3.patch
           git -C csdroid apply --verbose cs.patch
           git -C csdroid apply --verbose csdroid-loadout-v2.patch
+          git -C csdroid apply --verbose csdroid-v3.patch
 
       - name: Pulihkan cache
         uses: actions/cache/restore@v6
