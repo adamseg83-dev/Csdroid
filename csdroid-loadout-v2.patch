@@ -115,10 +115,10 @@ index 0000000..4758014
 +struct model_s *Loadout_ViewModel( const struct model_s *original );
 diff --git a/cl_dll/loadout.cpp b/cl_dll/loadout.cpp
 new file mode 100644
-index 0000000..cebdeea
+index 0000000..cc25451
 --- /dev/null
 +++ b/cl_dll/loadout.cpp
-@@ -0,0 +1,756 @@
+@@ -0,0 +1,760 @@
 +// Loadout: custom team/buy menu and client-side model skins.
 +//
 +// Every .mdl under models/ is found automatically, nothing needs to be listed.
@@ -219,6 +219,7 @@ index 0000000..cebdeea
 +
 +ModelFile g_files[MAX_MODELS];
 +int g_numFiles;
++bool g_scanned;
 +bool g_showAll;
 +
 +Screen g_screen = CLOSED;
@@ -687,7 +688,7 @@ index 0000000..cebdeea
 +	g_numLoaded = 0;
 +	g_previewModel = NULL;
 +	g_screen = CLOSED;
-+	ScanModels();
++	g_scanned = false;
 +}
 +
 +bool Loadout_OpenMenu( int menuType )
@@ -695,9 +696,12 @@ index 0000000..cebdeea
 +	if( !g_iMobileAPIVersion || !g_enabled || !g_enabled->value )
 +		return false;
 +
-+	// pick up newly added files
-+	if( menuType != MENU_CLASS_T && menuType != MENU_CLASS_CT )
++	// files added while playing show up after the next map change
++	if( !g_scanned && menuType != MENU_CLASS_T && menuType != MENU_CLASS_CT )
++	{
 +		ScanModels();
++		g_scanned = true;
++	}
 +
 +	switch( menuType )
 +	{
@@ -922,3 +926,115 @@ index 6775e27..a0a9e02 100644
  	if( g_pMenu && !UseOldTouchMenusEnabled() )
  	{
  		switch( menuType )
+diff --git a/mods.py b/mods.py
+index d6cecf2..0af303f 100644
+--- a/mods.py
++++ b/mods.py
+@@ -186,7 +186,9 @@ static void BigText( CMenuAction &a, HFont font, int size, int x, int y, int w )
+ (UI / 'Main.cpp').write_text(FONT + r'''
+ void UI_Play_Menu( void );
+ void UI_GameOptions_Menu( void );
+-void UI_Options_Menu( void );
++void UI_Video_Menu( void );
++void UI_HudSettings_Menu( void );
++void UI_Native_Menu( void );
+ 
+ class CMenuMain : public CMenuFramework
+ {
+@@ -205,16 +207,17 @@ public:
+ private:
+ 	void _Init() override;
+ 	void _VidInit() override;
+-	CMenuAction title, b[5];
++	CMenuAction title, b[7];
+ };
+ 
+ void CMenuMain::_Init()
+ {
+-	const char *names[5] = { "RESUME", "PLAY", "GAME SETTINGS", "SETTINGS", "EXIT" };
++	const char *names[7] = { "RESUME", "PLAY", "GAME SETTINGS", "VIDEO SETTINGS",
++		"HUD SETTINGS", "NATIVE FEATURES", "EXIT" };
+ 	title.szName = "COUNTER-STRIKE";
+ 	title.iFlags = QMF_INACTIVE | QMF_DROPSHADOW;
+ 	AddItem( title );
+-	for( int i = 0; i < 5; i++ )
++	for( int i = 0; i < 7; i++ )
+ 	{
+ 		b[i].szName = names[i];
+ 		b[i].iFlags |= QMF_DROPSHADOW;
+@@ -223,16 +226,18 @@ void CMenuMain::_Init()
+ 	b[0].onReleased = UI_CloseMenu;
+ 	b[1].onReleased = UI_Play_Menu;
+ 	b[2].onReleased = UI_GameOptions_Menu;
+-	b[3].onReleased = UI_Options_Menu;
+-	b[4].onReleased = VoidCb( &CMenuMain::Quit );
++	b[3].onReleased = UI_Video_Menu;
++	b[4].onReleased = UI_HudSettings_Menu;
++	b[5].onReleased = UI_Native_Menu;
++	b[6].onReleased = VoidCb( &CMenuMain::Quit );
+ }
+ 
+ void CMenuMain::_VidInit()
+ {
+-	const HFont big = CFontBuilder( "Trebuchet MS", (int)( 56 * uiStatic.scaleY ), 900 ).Create();
+-	BigText( title, big, 56, 72, 110, 800 );
+-	for( int i = 0; i < 5; i++ )
+-		BigText( b[i], big, 52, 72, 250 + i * 90, 600 );
++	const HFont big = CFontBuilder( "Trebuchet MS", (int)( 46 * uiStatic.scaleY ), 900 ).Create();
++	BigText( title, big, 56, 72, 90, 800 );
++	for( int i = 0; i < 7; i++ )
++		BigText( b[i], big, 44, 72, 200 + i * 70, 600 );
+ 	b[0].SetVisibility( CL_IsActive( ));
+ }
+ 
+@@ -452,3 +457,50 @@ ADD_MENU( menu_postfx, CMenuPostFx, UI_PostFx_Menu );
+ ''')
+ patch(MENU, r'class CMenuGameOptions', 'void UI_PostFx_Menu( void );\n', after=False)
+ patch(MENU, r'AddItem\( banner \);', '\n\tAddButton( "Post FX", nullptr, PC_CUSTOMIZE, UI_PostFx_Menu );')
++
++# ---- Menu Native features: semua feature tambahan di satu tempat ----
++sliders = [('cl_fov', 'FOV', 70, 120, 1, 90), ('viewmodel_fov', 'Weapon FOV', 60, 120, 1, 90),
++           ('cl_aspect', 'Aspect ratio (0 = auto)', 0, 2.4, 0.01, 0), ('r_bloom', 'Bloom', 0, 1, 0.05, 0),
++           ('r_contrast', 'Contrast', 0, 1, 0.05, 0), ('r_vignette', 'Vignette', 0, 1, 0.05, 0),
++           ('r_motionblur', 'Motion blur', 0, 0.9, 0.05, 0), ('cl_tracer_width', 'Tracer width', 0.2, 3, 0.1, 0.8),
++           ('hud_hitmarker_size', 'Hitmarker size', 2, 24, 1, 8)]
++checks = [('cl_tracer', 'Bullet tracers'), ('hud_hitmarker', 'Hitmarker'), ('hud_modern', 'Modern HUD'),
++          ('hud_cs2', 'CS2 HUD'), ('hud_stats', 'Stats panel'), ('hud_rainbow', 'RGB HUD'),
++          ('cl_loadout_menu', 'Loadout menu')]
++init = []
++for i, (cvar, name, lo, hi, step, default) in enumerate(sliders):
++    x, y = (340, 230 + i * 80) if i < 5 else (660, 230 + (i - 5) * 80)
++    init.append(f's[{i}].SetNameAndStatus( "{name}", "{name}" ); s[{i}].Setup( {lo}, {hi}, {step} ); '
++                f's[{i}].LinkCvar( "{cvar}" ); s[{i}].bUpdateImmediately = true; '
++                f's[{i}].SetCoord( {x}, {y} ); AddItem( s[{i}] );')
++for i, (cvar, name) in enumerate(checks):
++    init.append(f'c[{i}].SetNameAndStatus( "{name}", "{name}" ); c[{i}].LinkCvar( "{cvar}" ); '
++                f'c[{i}].bUpdateImmediately = true; c[{i}].SetCoord( 980, {220 + i * 60} ); AddItem( c[{i}] );')
++
++(UI / 'Native.cpp').write_text('''#include "Framework.h"
++#include "PicButton.h"
++#include "Slider.h"
++#include "CheckBox.h"
++
++class CMenuNative : public CMenuFramework
++{
++public:
++	CMenuNative() : CMenuFramework( "CMenuNative" ) { }
++private:
++	void _Init() override;
++	CMenuSlider s[''' + str(len(sliders)) + '''];
++	CMenuCheckBox c[''' + str(len(checks)) + '''];
++};
++
++void CMenuNative::_Init()
++{
++	AddButton( "Done", nullptr, PC_DONE, VoidCb( &CMenuNative::Hide ) );
++	''' + '\n\t'.join(init) + '''
++}
++
++ADD_MENU( menu_native, CMenuNative, UI_Native_Menu );
++''')
++
++# Audio, controls dan touch masih boleh dibuka dari Game settings
++patch(MENU, r'class CMenuGameOptions', 'void UI_Options_Menu( void );\n', after=False)
++patch(MENU, r'AddItem\( banner \);', '\n\tAddButton( "Controls and audio", nullptr, PC_CUSTOMIZE, UI_Options_Menu );')
