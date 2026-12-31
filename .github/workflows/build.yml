@@ -124,6 +124,21 @@ jobs:
           game.write_text(src.replace(mark, fix + mark, 1))
           PY
 
+      - name: Aspect ratio dalam engine
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          f = Path('engine/client/cl_view.c')
+          s = f.read_text()
+          mark = 'rvp->flags = 0;'
+          assert mark in s
+          fix = '''if( Cvar_VariableValue( "cl_aspect" ) >= 1.0f )
+          rvp->fov_x = 2.0f * atan( tan( rvp->fov_y * M_PI_F / 360.0f )
+          * Cvar_VariableValue( "cl_aspect" )) * 360.0f / M_PI_F;
+          '''
+          f.write_text(s.replace(mark, fix + mark, 1))
+          PY
+
       - name: Sediakan SDK, NDK, SDL
         run: bash scripts/gha/deps_android.sh
 
