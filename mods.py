@@ -112,13 +112,25 @@ patch('cl_dll/ammo.cpp', r'int CHudAmmo::Draw\(float flTime\)[\s\S]*?DrawUtils::
 		return 1;
 	}''')
 
+# Saiz dan kedudukan yang diguna oleh modern_hud.h (0..100)
+patch('cl_dll/hud.cpp', r'default_fov\s*=\s*CVAR_CREATE\([^;]*;', '''
+\tCVAR_CREATE( "hud_hp_size", "1", FCVAR_ARCHIVE );
+\tCVAR_CREATE( "hud_hp_x", "0", FCVAR_ARCHIVE );
+\tCVAR_CREATE( "hud_hp_y", "100", FCVAR_ARCHIVE );
+\tCVAR_CREATE( "hud_am_size", "1", FCVAR_ARCHIVE );
+\tCVAR_CREATE( "hud_am_x", "100", FCVAR_ARCHIVE );
+\tCVAR_CREATE( "hud_am_y", "100", FCVAR_ARCHIVE );
+\tCVAR_CREATE( "hud_st_size", "1", FCVAR_ARCHIVE );
+\tCVAR_CREATE( "hud_st_x", "0", FCVAR_ARCHIVE );
+\tCVAR_CREATE( "hud_st_y", "35", FCVAR_ARCHIVE );''')
+
 # Menu "HUD settings"
 UI = ROOT / '3rdparty/mainui_cpp/menus'
 rows = [('hud_scale', 'Size', 0.6, 1.6, 0.05), ('hud_alpha', 'Background', 0, 255, 5),
         ('hud_hue', 'Colour', 0, 360, 5), ('hud_offx', 'Side margin', 0, 20, 1),
         ('hud_offy', 'Bottom/top margin', 0, 20, 1),
         ('hud_speed', 'RGB speed', 0, 360, 10)]
-checks = [('hud_modern', 'Modern HUD'), ('hud_rainbow', 'RGB'), ('hud_stats', 'Stats panel')]
+checks = [('hud_modern', 'Modern HUD'), ('hud_rainbow', 'RGB'), ('hud_stats', 'Stats panel'), ('hud_cs2', 'CS2 HUD')]
 init = []
 for i, (cvar, name, lo, hi, step) in enumerate(rows):
     init.append(f's[{i}].SetNameAndStatus( "{name}", "{name}" ); s[{i}].Setup( {lo}, {hi}, {step} ); '
@@ -140,7 +152,7 @@ public:
 private:
 	void _Init() override;
 	CMenuSlider s[6];
-	CMenuCheckBox c[3];
+	CMenuCheckBox c[4];
 };
 
 void CMenuHudSettings::_Init()
