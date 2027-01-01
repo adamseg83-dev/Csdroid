@@ -448,6 +448,60 @@ index 09cd876..56eff23 100644
  	// check for console width changes from a vid mode change
  	Con_CheckResize ();
  
+diff --git a/engine/client/dll_int/ref_common.c b/engine/client/dll_int/ref_common.c
+index 9cc5cf0..d43b8e3 100644
+--- a/engine/client/dll_int/ref_common.c
++++ b/engine/client/dll_int/ref_common.c
+@@ -74,7 +74,18 @@ static qboolean CheckSkybox( const char *name, char out[SKYBOX_MAX_SIDES][MAX_ST
+ 	static const char *skybox_ext[3] = { "dds", "tga", "bmp" };
+ 	static const char *skybox_delim[2] = { "", "_" }; // no space for HL style, underscore for Q1 style
+ 
+-	// search for skybox images
++	static char cached_name[MAX_STRING];
++	static char cached_sides[SKYBOX_MAX_SIDES][MAX_STRING];
++	static qboolean cached_ok;
++
++	if( cached_name[0] && !Q_strcmp( cached_name, name ))
++	{
++		if( cached_ok )
++			memcpy( out, cached_sides, sizeof( cached_sides ));
++		return cached_ok;
++	}
++
++	// search for skybox images of this sky only
+ 	for( int i = 0; i <	ARRAYSIZE( skybox_ext ); i++ )
+ 	{
+ 		for( int j = 0; j < ARRAYSIZE( skybox_delim ); j++ )
+@@ -86,18 +97,24 @@ static qboolean CheckSkybox( const char *name, char out[SKYBOX_MAX_SIDES][MAX_ST
+ 				char sidename[MAX_VA_STRING];
+ 
+ 				Q_snprintf( sidename, sizeof( sidename ), "%s%s%s.%s", name, skybox_delim[j], r_skyBoxSuffix[k], skybox_ext[i] );
+-				if( g_fsapi.FileExists( sidename, false ))
+-				{
+-					Q_strncpy( out[k], sidename, sizeof( out[k] ));
+-					num_checked_sides++;
+-				}
++				if( !g_fsapi.FileExists( sidename, false ))
++					break;
++				Q_strncpy( out[k], sidename, sizeof( out[k] ));
++				num_checked_sides++;
+ 			}
+ 
+ 			if( num_checked_sides == SKYBOX_MAX_SIDES )
++			{
++				Q_strncpy( cached_name, name, sizeof( cached_name ));
++				memcpy( cached_sides, out, sizeof( cached_sides ));
++				cached_ok = true;
+ 				return true; // image exists
++			}
+ 		}
+ 	}
+ 
++	Q_strncpy( cached_name, name, sizeof( cached_name ));
++	cached_ok = false;
+ 	return false;
+ }
+ 
 diff --git a/engine/client/parse/cl_parse.c b/engine/client/parse/cl_parse.c
 index a289973..2306f6d 100644
 --- a/engine/client/parse/cl_parse.c
@@ -616,10 +670,10 @@ index 4be46bd..e4b295d 100644
  {
  
 diff --git a/engine/common/mod_bmodel.c b/engine/common/mod_bmodel.c
-index bf75990..0b46db9 100644
+index bf75990..4749ae1 100644
 --- a/engine/common/mod_bmodel.c
 +++ b/engine/common/mod_bmodel.c
-@@ -2315,7 +2315,13 @@ static int Mod_LoadEntities_splitstr_handler( char *prev, char *next, void *user
+@@ -2315,7 +2315,18 @@ static int Mod_LoadEntities_splitstr_handler( char *prev, char *next, void *user
  	// make sure that wad does really exists
  	if( FS_FileExists( normalizedWadName, false ))
  	{
@@ -627,13 +681,78 @@ index bf75990..0b46db9 100644
 +		const char *disk = g_fsapi.GetDiskPath( normalizedWadName, false );
 +		int num;
 +
-+		if( disk && disk[0] && !g_fsapi.GetArchiveByName( normalizedWadName, NULL ))
-+			g_fsapi.MountArchive_Fullpath( disk, FS_NOWRITE_PATH );
++		if( !g_fsapi.GetArchiveByName( normalizedWadName, NULL ))
++		{
++			if( disk && disk[0] )
++				g_fsapi.MountArchive_Fullpath( disk, FS_NOWRITE_PATH );
++			else
++				g_fsapi.MountArchive_Fullpath( normalizedWadName, FS_NOWRITE_PATH | FS_LOAD_PACKED_WAD );
++		}
 +
 +		num = w->wadcount++;
  
  		// FIXME: that's right, it goes into host.mempool!
  		w->wadlist = Mem_Realloc( host.mempool, w->wadlist, w->wadcount * sizeof( *w->wadlist ));
+@@ -2640,17 +2651,58 @@ static void Mod_TextureReplacementReport( const char *modelname, const char *tex
+ 		Con_Printf( "Looking for %s:%s%s tex replacement..." S_RED "FAIL (%s)\n", modelname, texname, type, foundpath );
+ }
+ 
++#define MOD_MAT_CACHE 256
++static char mod_mat_model[MAX_QPATH];
++static char mod_mat_key[MOD_MAT_CACHE][48];
++static char mod_mat_path[MOD_MAT_CACHE][MAX_QPATH];
++static int mod_mat_count;
++
+ static qboolean Mod_SearchForTextureReplacement( char *out, size_t size, const char *modelname, const char *texname, const char *type )
+ {
+ 	const char *subdirs[] = { modelname, "common" };
++	char key[48];
++	int i;
++
++	if( Q_stricmp( mod_mat_model, modelname ))
++	{
++		Q_strncpy( mod_mat_model, modelname, sizeof( mod_mat_model ));
++		mod_mat_count = 0;
++	}
++
++	Q_snprintf( key, sizeof( key ), "%s%s", texname, type ? type : "" );
++	for( i = 0; i < mod_mat_count; i++ )
++	{
++		if( !Q_strcmp( mod_mat_key[i], key ))
++		{
++			if( !mod_mat_path[i][0] )
++				return false;
++			Q_strncpy( out, mod_mat_path[i], size );
++			return true;
++		}
++	}
+ 
+-	for( int i = 0; i < ARRAYSIZE( subdirs ); i++ )
++	for( i = 0; i < ARRAYSIZE( subdirs ); i++ )
+ 	{
+ 		if( Q_snprintf( out, size, "materials/%s/%s%s.tga", subdirs[i], texname, type ) < 0 )
+ 			continue; // truncated name
+ 
+ 		if( g_fsapi.FileExists( out, false ))
++		{
++			if( mod_mat_count < MOD_MAT_CACHE )
++			{
++				Q_strncpy( mod_mat_key[mod_mat_count], key, sizeof( mod_mat_key[0] ));
++				Q_strncpy( mod_mat_path[mod_mat_count], out, sizeof( mod_mat_path[0] ));
++				mod_mat_count++;
++			}
+ 			return true; // found, load it
++		}
++	}
++
++	if( mod_mat_count < MOD_MAT_CACHE )
++	{
++		Q_strncpy( mod_mat_key[mod_mat_count], key, sizeof( mod_mat_key[0] ));
++		mod_mat_path[mod_mat_count][0] = '\0';
++		mod_mat_count++;
+ 	}
+ 
+ 	Mod_TextureReplacementReport( modelname, texname, type, -1, "not found" );
 diff --git a/engine/common/sys_con.c b/engine/common/sys_con.c
 index 13035cf..e8ee481 100644
 --- a/engine/common/sys_con.c
@@ -835,7 +954,7 @@ index b18c99d..fb9150e 100644
  
  	stringlistfreecontents( &dirlist );
 diff --git a/filesystem/searchpath.c b/filesystem/searchpath.c
-index 0702f37..5a64f5a 100644
+index 0702f37..2022516 100644
 --- a/filesystem/searchpath.c
 +++ b/filesystem/searchpath.c
 @@ -18,6 +18,7 @@ GNU General Public License for more details.
@@ -846,25 +965,45 @@ index 0702f37..5a64f5a 100644
  #include "port.h"
  #include "defaults.h"
  #include "crtlib.h"
-@@ -212,6 +213,17 @@ void FS_AddGameDirectory( const char *dir, uint flags )
+@@ -45,6 +46,15 @@ typedef struct fs_archive_s
+ 
+ // add archives in specific order PAK -> PK3 -> WAD
+ // so raw WADs takes precedence over WADs included into PAKs and PK3s
++static qboolean FS_WadNeededAtStartup( const char *filename )
++{
++	const char *wad = COM_FileWithoutPath( filename );
++
++	return !Q_stricmp( wad, "gfx.wad" ) || !Q_stricmp( wad, "fonts.wad" ) || !Q_stricmp( wad, "cached.wad" )
++		|| !Q_stricmp( wad, "tempdecal.wad" ) || !Q_stricmp( wad, "decals.wad" ) || !Q_stricmp( wad, "pldecal.wad" )
++		|| !Q_stricmp( wad, "spraypaint.wad" );
++}
++
+ static const fs_archive_t g_archives[] =
+ {
+ 	{
+@@ -153,6 +163,9 @@ static searchpath_t *FS_AddArchive_Fullpath( const fs_archive_t *archive, const
+ 			searchpath_t *wad;
+ 			char fullpath[MAX_SYSPATH];
+ 
++			if( !FS_WadNeededAtStartup( list.strings[i] ))
++				continue;
++
+ 			Q_snprintf( fullpath, sizeof( fullpath ), "%s/%s", file, list.strings[i] );
+ 			if(( wad = FS_AddWad_Fullpath( fullpath, flags | FS_LOAD_PACKED_WAD )))
+ 			{
+@@ -212,6 +225,11 @@ void FS_AddGameDirectory( const char *dir, uint flags )
  				continue;
  			}
  
 +			// Large packs ship many unused WADs. Mount only the ones the HUD needs now.
 +			// The current map mounts the WADs named by its worldspawn "wad" key.
-+			if( g_archives[j].type == SEARCHPATH_WAD )
-+			{
-+				const char *wad = COM_FileWithoutPath( list.strings[i] );
-+				if( Q_stricmp( wad, "gfx.wad" ) && Q_stricmp( wad, "fonts.wad" ) && Q_stricmp( wad, "cached.wad" )
-+					&& Q_stricmp( wad, "tempdecal.wad" ) && Q_stricmp( wad, "decals.wad" ) && Q_stricmp( wad, "pldecal.wad" )
-+					&& Q_stricmp( wad, "spraypaint.wad" ))
-+					continue;
-+			}
++			if( g_archives[j].type == SEARCHPATH_WAD && !FS_WadNeededAtStartup( list.strings[i] ))
++				continue;
 +
  			FS_AddArchive_Fullpath( &g_archives[j], fullpath, flags );
  		}
  	}
-@@ -1041,6 +1053,16 @@ search_t *FS_Search( const char *pattern, int caseinsensitive, int search_flags
+@@ -1041,6 +1059,16 @@ search_t *FS_Search( const char *pattern, int caseinsensitive, int search_flags
  	if( resultlist.numstrings )
  	{
  		stringlistsort( &resultlist );
