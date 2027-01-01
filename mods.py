@@ -118,7 +118,8 @@ static const char *g_saveCvars[] = {
 	"hud_killfeed_time", "hud_killfeed_lines", "hud_killfeed_size", "hud_killfeed_x", "hud_killfeed_y",
 	"hud_killfeed_headshot", "hud_killfeed_wallbang",
 	"hud_killfeed_hs_r", "hud_killfeed_hs_g", "hud_killfeed_hs_b",
-	"hud_killfeed_wb_r", "hud_killfeed_wb_g", "hud_killfeed_wb_b"
+	"hud_killfeed_wb_r", "hud_killfeed_wb_g", "hud_killfeed_wb_b",
+	"cl_inspect"
 };
 
 static void SaveGameSettings()
@@ -149,7 +150,7 @@ public:
 private:
 	void _Init() override;
 	CMenuSlider s[24];
-	CMenuCheckBox c[13];
+	CMenuCheckBox c[14];
 };
 
 static void AddSlider( CMenuCsdroidSettings *menu, CMenuSlider &s, const char *name, const char *cvar,
@@ -214,6 +215,7 @@ void CMenuCsdroidSettings::_Init()
 	AddCheck( this, c[11], "Headshot icon", "hud_killfeed_headshot", 280, 860 );
 	AddCheck( this, c[12], "Wallbang icon", "hud_killfeed_wallbang", 480, 860 );
 	AddSlider( this, s[23], "Headshot red", "hud_killfeed_hs_r", 0, 255, 5, 680, 860 );
+	AddCheck( this, c[13], "Inspect animation", "cl_inspect", 80, 920 );
 }
 
 ADD_MENU( menu_csdroid, CMenuCsdroidSettings, UI_CsdroidSettings_Menu );
