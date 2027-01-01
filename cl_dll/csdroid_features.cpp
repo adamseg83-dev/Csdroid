@@ -9,6 +9,103 @@
 #include "custom_weapons.h"
 #include "draw_util.h"
 #include <math.h>
+#include "triangleapi.h"
+#include "render_api.h"
+
+extern render_api_t gRenderAPI;
+
+static int g_mapTex;
+static char g_mapTexName[64];
+
+static void LoadMapTexture( void )
+{
+	const char *level = gEngfuncs.pfnGetLevelName();
+	if( !level || !level[0] )
+		return;
+	const char *slash = strrchr( level, '/' );
+	char map[32];
+	strncpy( map, slash ? slash + 1 : level, sizeof( map ) - 1 );
+	map[sizeof( map ) - 1] = 0;
+	char *dot = strrchr( map, '.' );
+	if( dot ) *dot = 0;
+	if( !strcmp( g_mapTexName, map ) )
+		return;
+	strncpy( g_mapTexName, map, sizeof( g_mapTexName ) - 1 );
+	g_mapTex = 0;
+	char path[80];
+	snprintf( path, sizeof( path ), "overviews/%s.bmp", map );
+	g_mapTex = gRenderAPI.GL_LoadTexture( path, NULL, 0, 0 );
+	if( !g_mapTex )
+	{
+		snprintf( path, sizeof( path ), "overviews/%s.tga", map );
+		g_mapTex = gRenderAPI.GL_LoadTexture( path, NULL, 0, 0 );
+	}
+}
+
+static void DrawMinimap( void )
+{
+	if( CVAR_GET_FLOAT( "cl_minimap" ) == 0.0f || g_iUser1 )
+		return;
+	LoadMapTexture();
+	int size = (int)CVAR_GET_FLOAT( "cl_minimap_size" );
+	if( size < 64 ) size = 64;
+	if( size > 280 ) size = 280;
+	int preset = (int)CVAR_GET_FLOAT( "cl_minimap_pos" );
+	int x = 8 + (int)CVAR_GET_FLOAT( "cl_minimap_x" );
+	int y = 8 + (int)CVAR_GET_FLOAT( "cl_minimap_y" );
+	if( preset == 1 ) x = ( ScreenWidth - size ) / 2;
+	else if( preset == 2 ) x = ScreenWidth - size - 8;
+	else if( preset == 3 ) y = ( ScreenHeight - size ) / 2;
+	else if( preset == 4 ) { x = ScreenWidth - size - 8; y = ( ScreenHeight - size ) / 2; }
+	else if( preset == 5 ) y = ScreenHeight - size - 8;
+	else if( preset == 6 ) { x = ( ScreenWidth - size ) / 2; y = ScreenHeight - size - 8; }
+	else if( preset == 7 ) { x = ScreenWidth - size - 8; y = ScreenHeight - size - 8; }
+
+	int alpha = (int)CVAR_GET_FLOAT( "cl_minimap_alpha" );
+	FillRGBA( x, y, size, size, 0, 0, 0, alpha );
+	if( g_mapTex && CVAR_GET_FLOAT( "cl_minimap_mode" ) != 0.0f )
+	{
+		gRenderAPI.GL_Bind( 0, g_mapTex );
+	}
+
+	cl_entity_t *local = gEngfuncs.GetLocalPlayer();
+	if( !local )
+		return;
+	float zoom = CVAR_GET_FLOAT( "cl_minimap_zoom" );
+	if( zoom < 0.2f ) zoom = 0.2f;
+	int rotate = CVAR_GET_FLOAT( "cl_minimap_rotate" ) != 0.0f;
+	float yaw = local->angles[1] * 3.14159265f / 180.0f;
+	int enemiesAlways = CVAR_GET_FLOAT( "cl_minimap_enemies" ) != 0.0f;
+	int icon = (int)CVAR_GET_FLOAT( "cl_minimap_icon_size" );
+	if( icon < 2 ) icon = 2;
+
+	for( int i = 1; i <= 32; i++ )
+	{
+		cl_entity_t *ent = gEngfuncs.GetEntityByIndex( i );
+		if( !ent || !ent->player || ent->curstate.effects & EF_NODRAW )
+			continue;
+		int teammate = g_PlayerExtraInfo[i].teamnumber == g_PlayerExtraInfo[local->index].teamnumber;
+		if( i != local->index && !teammate && !enemiesAlways && g_PlayerExtraInfo[i].radarflashes <= 0 )
+			continue;
+		float dx = ent->origin[0] - local->origin[0];
+		float dy = ent->origin[1] - local->origin[1];
+		if( rotate )
+		{
+			float rx = dx * cosf( yaw ) + dy * sinf( yaw );
+			float ry = -dx * sinf( yaw ) + dy * cosf( yaw );
+			dx = rx;
+			dy = ry;
+		}
+		int px = x + size / 2 + (int)( dx * zoom * 0.04f );
+		int py = y + size / 2 - (int)( dy * zoom * 0.04f );
+		if( px < x || py < y || px > x + size || py > y + size )
+			continue;
+		int r = 80, g = 180, b = 255;
+		if( i == local->index ) { r = 255; g = 255; b = 255; }
+		else if( !teammate ) { r = 255; g = 60; b = 60; }
+		FillRGBA( px, py, icon, icon, r, g, b, 230 );
+	}
+}
 
 #include <string.h>
 #include <strings.h>
@@ -130,12 +227,26 @@ void CsdroidFeatures_Init( void )
 	CVAR_CREATE( "cl_xh_outline_thick", "1", FCVAR_ARCHIVE );
 	CVAR_CREATE( "cl_xh_dot", "0", FCVAR_ARCHIVE );
 	CVAR_CREATE( "cl_xh_dot_size", "2", FCVAR_ARCHIVE );
+
+	CVAR_CREATE( "cl_minimap", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_minimap_size", "140", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_minimap_shape", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_minimap_pos", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_minimap_x", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_minimap_y", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_minimap_zoom", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_minimap_rotate", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_minimap_alpha", "140", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_minimap_mode", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_minimap_enemies", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_minimap_icon_size", "4", FCVAR_ARCHIVE );
 }
 
 void CsdroidFeatures_Draw( void )
 {
 	if( Csdroid_CustomCrosshair() && !g_iUser1 )
 		DrawCrosshairShape();
+	DrawMinimap();
 }
 
 void CsdroidFeatures_Frame( float flTime )

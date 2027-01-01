@@ -124,7 +124,10 @@ static const char *g_saveCvars[] = {
 	"mp_ads_spread",
 	"cl_xh", "cl_xh_style", "cl_xh_size", "cl_xh_thick", "cl_xh_gap", "cl_xh_dyn",
 	"cl_xh_r", "cl_xh_g", "cl_xh_b", "cl_xh_a", "cl_xh_outline", "cl_xh_outline_thick",
-	"cl_xh_dot", "cl_xh_dot_size"
+	"cl_xh_dot", "cl_xh_dot_size",
+	"cl_minimap", "cl_minimap_size", "cl_minimap_shape", "cl_minimap_pos", "cl_minimap_x", "cl_minimap_y",
+	"cl_minimap_zoom", "cl_minimap_rotate", "cl_minimap_alpha", "cl_minimap_mode", "cl_minimap_enemies",
+	"cl_minimap_icon_size"
 };
 
 static void SaveGameSettings()
@@ -154,8 +157,8 @@ public:
 	}
 private:
 	void _Init() override;
-	CMenuSlider s[40];
-	CMenuCheckBox c[20];
+	CMenuSlider s[48];
+	CMenuCheckBox c[23];
 };
 
 static void AddSlider( CMenuCsdroidSettings *menu, CMenuSlider &s, const char *name, const char *cvar,
@@ -239,6 +242,14 @@ void CMenuCsdroidSettings::_Init()
 	AddCheck( this, c[18], "Crosshair outline", "cl_xh_outline", 80, 1160 );
 	AddCheck( this, c[19], "Centre dot", "cl_xh_dot", 280, 1160 );
 	AddSlider( this, s[35], "Crosshair alpha", "cl_xh_a", 20, 255, 5, 480, 1160 );
+	AddCheck( this, c[20], "Minimap", "cl_minimap", 80, 1220 );
+	AddSlider( this, s[36], "Minimap size", "cl_minimap_size", 64, 280, 4, 280, 1220 );
+	AddSlider( this, s[37], "Minimap position 0-7", "cl_minimap_pos", 0, 7, 1, 480, 1220 );
+	AddSlider( this, s[38], "Minimap zoom", "cl_minimap_zoom", 0.2, 4, 0.1, 680, 1220 );
+	AddCheck( this, c[21], "Minimap rotate", "cl_minimap_rotate", 80, 1280 );
+	AddCheck( this, c[22], "Show enemies always", "cl_minimap_enemies", 280, 1280 );
+	AddSlider( this, s[39], "Minimap alpha", "cl_minimap_alpha", 20, 255, 5, 480, 1280 );
+	AddSlider( this, s[40], "Minimap mode 0-2", "cl_minimap_mode", 0, 2, 1, 680, 1280 );
 }
 
 ADD_MENU( menu_csdroid, CMenuCsdroidSettings, UI_CsdroidSettings_Menu );
