@@ -493,6 +493,7 @@ int DLLEXPORT HUD_MobilityInterface( mobile_engfuncs_t *mobileapi )
 	TOUCH_ADDDEFAULT( "radio", "touch/gfx/radio", "showvguimenu 38", 0.000000, 0.248889, 0.100000, 0.426815, color, 2, 1.000000, 0 );
 	TOUCH_ADDDEFAULT( "walk", "touch/gfx/walk", "+speed", 0.000000, 0.640000, 0.100000, 0.817926, color, 2, 1.000000, 0 );
 	TOUCH_ADDDEFAULT( "inspect", "touch/gfx/use", "inspect", 0.620000, 0.544681, 0.700000, 0.687022, color, 2, 1.000000, 0 );
+	TOUCH_ADDDEFAULT( "ads", "touch/gfx/attack2", "+ads", 0.540000, 0.544681, 0.620000, 0.687022, color, 2, 1.000000, 0 );
 
 	return 0;
 }

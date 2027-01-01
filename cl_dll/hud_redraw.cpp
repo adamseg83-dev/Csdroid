@@ -19,6 +19,7 @@
 #include "loadout.h"
 #include "hud.h"
 #include "cl_util.h"
+#include "csdroid_features.h"
 #include "triangleapi.h"
 
 #include <string.h>
@@ -69,6 +70,10 @@ void CHud::Think(void)
 	{  
 		// set a new sensitivity that is proportional to the change from the FOV default
 		m_flMouseSensitivity = sensitivity->value * ((float)newfov / (float)default_fov->value) * zoom_sens_ratio->value;
+	if( m_flMouseSensitivity > 0.0f )
+		m_flMouseSensitivity = Csdroid_AdsSensitivity( m_flMouseSensitivity );
+	else if( CVAR_GET_FLOAT( "cl_ads" ) != 0.0f )
+		m_flMouseSensitivity = Csdroid_AdsSensitivity( sensitivity->value );
 	}
 
 	// think about default fov

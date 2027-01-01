@@ -20,6 +20,7 @@
 #include "hud.h"
 #include "cl_util.h"
 #include "csdroid.h"
+#include "csdroid_features.h"
 #include <stdlib.h>
 #include <memory.h>
 
@@ -39,7 +40,7 @@ int CHud::UpdateClientData(client_data_t *cdata, float time)
 
 	Think();
 
-	cdata->fov = Csdroid_Fov( m_iFOV );
+	cdata->fov = Csdroid_AdsFov( Csdroid_Fov( m_iFOV ) );
 	
 	v_idlescale = m_iConcussionEffect;
 

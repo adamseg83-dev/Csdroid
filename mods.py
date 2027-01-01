@@ -119,7 +119,9 @@ static const char *g_saveCvars[] = {
 	"hud_killfeed_headshot", "hud_killfeed_wallbang",
 	"hud_killfeed_hs_r", "hud_killfeed_hs_g", "hud_killfeed_hs_b",
 	"hud_killfeed_wb_r", "hud_killfeed_wb_g", "hud_killfeed_wb_b",
-	"cl_inspect"
+	"cl_inspect",
+	"cl_ads", "cl_ads_hold", "cl_ads_fov", "cl_ads_speed", "cl_ads_sens", "cl_ads_spread", "cl_ads_generic",
+	"mp_ads_spread"
 };
 
 static void SaveGameSettings()
@@ -149,8 +151,8 @@ public:
 	}
 private:
 	void _Init() override;
-	CMenuSlider s[24];
-	CMenuCheckBox c[14];
+	CMenuSlider s[28];
+	CMenuCheckBox c[17];
 };
 
 static void AddSlider( CMenuCsdroidSettings *menu, CMenuSlider &s, const char *name, const char *cvar,
@@ -216,6 +218,13 @@ void CMenuCsdroidSettings::_Init()
 	AddCheck( this, c[12], "Wallbang icon", "hud_killfeed_wallbang", 480, 860 );
 	AddSlider( this, s[23], "Headshot red", "hud_killfeed_hs_r", 0, 255, 5, 680, 860 );
 	AddCheck( this, c[13], "Inspect animation", "cl_inspect", 80, 920 );
+	AddCheck( this, c[14], "Aim down sight", "cl_ads", 280, 920 );
+	AddCheck( this, c[15], "ADS hold", "cl_ads_hold", 480, 920 );
+	AddCheck( this, c[16], "Generic ADS", "cl_ads_generic", 680, 920 );
+	AddSlider( this, s[24], "ADS FOV", "cl_ads_fov", 20, 90, 1, 80, 980 );
+	AddSlider( this, s[25], "ADS speed", "cl_ads_speed", 1, 20, 1, 280, 980 );
+	AddSlider( this, s[26], "ADS sensitivity", "cl_ads_sens", 0.2, 1.5, 0.05, 480, 980 );
+	AddSlider( this, s[27], "ADS spread", "cl_ads_spread", 0.1, 1.5, 0.05, 680, 980 );
 }
 
 ADD_MENU( menu_csdroid, CMenuCsdroidSettings, UI_CsdroidSettings_Menu );

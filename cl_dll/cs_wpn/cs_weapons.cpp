@@ -47,6 +47,7 @@
 
 #include "pm_shared.h"
 #include "custom_weapons.h"
+#include "csdroid_features.h"
 #include "GameStudioModelRenderer.h"
 #include "ammohistory.h"
 #ifndef min
@@ -524,6 +525,7 @@ Vector CBaseEntity::FireBullets3 ( Vector vecSrc, Vector vecDirShooting, float f
 	float x, y, z;
 
 	CustomWeapons_AdjustBullet( &flSpread, &flRangeModifier, &iDamage );
+	flSpread = Csdroid_AdsSpread( flSpread );
 
 	if ( pevAttacker )
 	{

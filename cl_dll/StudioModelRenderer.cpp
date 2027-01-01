@@ -18,6 +18,7 @@
 #include <assert.h>
 #include "loadout.h"
 #include "csdroid.h"
+#include "csdroid_features.h"
 #include "hud.h"
 #include "cl_util.h"
 #include "const.h"
@@ -880,6 +881,7 @@ int CStudioModelRenderer::StudioDrawModel(int flags)
 		model_t *customModel = Loadout_ViewModel( m_pRenderModel );
 		if( customModel )
 			m_pRenderModel = customModel;
+		m_pRenderModel = Csdroid_AdsViewModel( m_pRenderModel );
 	}
 
 	m_pStudioHeader = (studiohdr_t *)IEngineStudio.Mod_Extradata(m_pRenderModel);

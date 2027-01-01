@@ -623,10 +623,10 @@ index b524513..e0abfa5 100644
  	// Don't run ladder code if dead or on a train
 diff --git a/regamedll/dlls/custom_content.cpp b/regamedll/dlls/custom_content.cpp
 new file mode 100644
-index 0000000..b029828
+index 0000000..5213744
 --- /dev/null
 +++ b/regamedll/dlls/custom_content.cpp
-@@ -0,0 +1,1122 @@
+@@ -0,0 +1,1141 @@
 +// Additive custom weapons and player models, plus per-weapon scripts.
 +// Stock weapons keep their original behaviour unless a script value differs
 +// from the generated default. Other server DLLs never load this file.
@@ -755,6 +755,7 @@ index 0000000..b029828
 +cvar_t mp_custom_weapons_max = { "mp_custom_weapons_max", "8", FCVAR_SERVER, 8.0f, nullptr };
 +cvar_t mp_custom_players_max = { "mp_custom_players_max", "4", FCVAR_SERVER, 4.0f, nullptr };
 +cvar_t mp_weapon_scripts = { "mp_weapon_scripts", "1", FCVAR_SERVER, 1.0f, nullptr };
++cvar_t mp_ads_spread = { "mp_ads_spread", "0.65", FCVAR_SERVER, 0.65f, nullptr };
 +
 +WeaponScript g_scripts[MAX_SCRIPT_WEAPONS];
 +int g_scriptCount = 0;
@@ -770,6 +771,7 @@ index 0000000..b029828
 +int g_playerChoice[33];
 +bool g_semiLatch[33];
 +int g_burstLeft[33];
++int g_adsOn[33];
 +
 +const StockDefault *FindStock(const char *key)
 +{
@@ -1419,6 +1421,7 @@ index 0000000..b029828
 +	CVAR_REGISTER(&mp_custom_weapons_max);
 +	CVAR_REGISTER(&mp_custom_players_max);
 +	CVAR_REGISTER(&mp_weapon_scripts);
++	CVAR_REGISTER(&mp_ads_spread);
 +	ADD_SERVER_COMMAND("csdroid_reload_scripts", CmdReload);
 +	ADD_SERVER_COMMAND("csdroid_gen_scripts", CmdGenerate);
 +	for (int p = 0; p < 33; p++)
@@ -1480,6 +1483,13 @@ index 0000000..b029828
 +				g_playerChoice[index] = slot;
 +		}
 +		CustomContent_ApplyPlayerModel(player);
++		return true;
++	}
++	if (!Q_stricmp(cmd, "csdroid_ads"))
++	{
++		const int index = player->entindex();
++		if (index >= 1 && index <= 32)
++			g_adsOn[index] = Q_atoi(CMD_ARGV(1)) ? 1 : 0;
 +		return true;
 +	}
 +	if (Q_stricmp(cmd, "buy_custom"))
@@ -1655,6 +1665,15 @@ index 0000000..b029828
 +
 +void CustomContent_Bullet(CBasePlayer *player, float &spread, float &distance, int &penetration, int &damage, float &rangeModifier)
 +{
++	const int adsIndex = player ? player->entindex() : 0;
++	if (adsIndex >= 1 && adsIndex <= 32 && g_adsOn[adsIndex])
++	{
++		float scale = CVAR_GET_FLOAT("mp_ads_spread");
++		if (scale < 0.05f) scale = 0.05f;
++		if (scale > 1.5f) scale = 1.5f;
++		spread *= scale;
++	}
++
 +	WeaponScript *script = ActiveScript(player);
 +	if (!script)
 +		return;

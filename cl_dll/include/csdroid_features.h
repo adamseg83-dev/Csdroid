@@ -7,5 +7,7 @@ void Csdroid_NotePenetration( void );
 int Csdroid_ConsumeWallbang( void );
 float Csdroid_AdsFov( float fov );
 float Csdroid_AdsSensitivity( float sensitivity );
+float Csdroid_AdsSpread( float spread );
+int Csdroid_CustomCrosshair( void );
 struct model_s;
 struct model_s *Csdroid_AdsViewModel( struct model_s *current );

@@ -11,6 +11,8 @@
 #include <string.h>
 #include <strings.h>
 #include <stdlib.h>
+#include <stdio.h>
+#include <sys/stat.h>
 
 extern engine_studio_api_t IEngineStudio;
 
@@ -73,6 +75,12 @@ int Csdroid_ConsumeWallbang( void )
 	return 0;
 }
 
+static void CmdAdsDown( void );
+static void CmdAdsUp( void );
+static void EnsureIronDir( void );
+static int g_ads;
+static float g_adsBlend;
+
 void CsdroidFeatures_Init( void )
 {
 	CVAR_CREATE( "hud_killfeed_time", "6", FCVAR_ARCHIVE );
@@ -92,6 +100,18 @@ void CsdroidFeatures_Init( void )
 	gEngfuncs.pfnAddCommand( "inspect", CmdInspect );
 	gEngfuncs.pfnAddCommand( "+inspect", CmdInspect );
 	gEngfuncs.pfnAddCommand( "-inspect", CmdInspect );
+
+	CVAR_CREATE( "cl_ads", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_ads_hold", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_ads_fov", "55", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_ads_speed", "8", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_ads_sens", "0.7", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_ads_spread", "0.65", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_ads_generic", "0", FCVAR_ARCHIVE );
+	gEngfuncs.pfnAddCommand( "+ads", CmdAdsDown );
+	gEngfuncs.pfnAddCommand( "-ads", CmdAdsUp );
+	gEngfuncs.pfnAddCommand( "ads", CmdAdsDown );
+	EnsureIronDir();
 }
 
 void CsdroidFeatures_Draw( void )
@@ -101,8 +121,125 @@ void CsdroidFeatures_Draw( void )
 void CsdroidFeatures_Frame( float flTime )
 {
 	(void)flTime;
+	float speed = CVAR_GET_FLOAT( "cl_ads_speed" );
+	if( speed < 1.0f ) speed = 1.0f;
+	float step = speed * 0.05f;
+	static float lastSpread = -1.0f;
+	float spreadNow = CVAR_GET_FLOAT( "cl_ads_spread" );
+	if( CVAR_GET_FLOAT( "host_serverstate" ) != 0.0f && spreadNow != lastSpread )
+	{
+		char cmd[64];
+		snprintf( cmd, sizeof( cmd ), "mp_ads_spread %.2f\n", spreadNow );
+		gEngfuncs.pfnClientCmd( cmd );
+		lastSpread = spreadNow;
+	}
+	if( g_ads )
+		g_adsBlend = g_adsBlend + step > 1.0f ? 1.0f : g_adsBlend + step;
+	else
+		g_adsBlend = g_adsBlend - step < 0.0f ? 0.0f : g_adsBlend - step;
 }
 
-float Csdroid_AdsFov( float fov ) { return fov; }
-float Csdroid_AdsSensitivity( float sensitivity ) { return sensitivity; }
-struct model_s *Csdroid_AdsViewModel( struct model_s *current ) { return current; }
+static model_t *g_adsModel;
+
+static int AdsAvailable( void )
+{
+	if( CustomWeapons_AdsModel() )
+		return 1;
+	if( FindSequence( "ads", "iron" ) >= 0 )
+		return 1;
+	const char *key = CustomWeapons_Key();
+	if( key && key[0] )
+	{
+		char path[96];
+		snprintf( path, sizeof( path ), "models/ironsight/%s.mdl", key );
+		int index = 0;
+		if( gEngfuncs.CL_LoadModel( path, &index ) )
+			return 1;
+	}
+	return CVAR_GET_FLOAT( "cl_ads_generic" ) != 0.0f;
+}
+
+static void SetAds( int on )
+{
+	if( on && !AdsAvailable() )
+		on = 0;
+	g_ads = on;
+	gEngfuncs.pfnClientCmd( on ? "csdroid_ads 1\n" : "csdroid_ads 0\n" );
+}
+
+static void CmdAdsDown( void )
+{
+	if( CVAR_GET_FLOAT( "cl_ads" ) == 0.0f )
+		return;
+	if( CVAR_GET_FLOAT( "cl_ads_hold" ) != 0.0f )
+		SetAds( 1 );
+	else
+		SetAds( !g_ads );
+}
+
+static void CmdAdsUp( void )
+{
+	if( CVAR_GET_FLOAT( "cl_ads_hold" ) != 0.0f )
+		SetAds( 0 );
+}
+
+static void EnsureIronDir( void )
+{
+	const char *dir = gEngfuncs.pfnGetGameDirectory();
+	char path[260];
+	snprintf( path, sizeof( path ), "%s/models/ironsight", dir && dir[0] ? dir : "cstrike" );
+	mkdir( path, 0755 );
+}
+
+float Csdroid_AdsFov( float fov )
+{
+	if( g_adsBlend <= 0.01f )
+		return fov;
+	float ads = CustomWeapons_AdsFov();
+	if( ads < 20.0f )
+		ads = CVAR_GET_FLOAT( "cl_ads_fov" );
+	if( ads < 20.0f ) ads = 20.0f;
+	if( ads > 90.0f ) ads = 90.0f;
+	return fov + ( ads - fov ) * g_adsBlend;
+}
+
+float Csdroid_AdsSensitivity( float sensitivity )
+{
+	if( g_adsBlend <= 0.01f )
+		return sensitivity;
+	float scale = CVAR_GET_FLOAT( "cl_ads_sens" );
+	if( scale < 0.1f ) scale = 0.1f;
+	if( scale > 2.0f ) scale = 2.0f;
+	return sensitivity * ( 1.0f + ( scale - 1.0f ) * g_adsBlend );
+}
+
+float Csdroid_AdsSpread( float spread )
+{
+	if( g_adsBlend <= 0.01f )
+		return spread;
+	float scale = CVAR_GET_FLOAT( "cl_ads_spread" );
+	if( scale < 0.05f ) scale = 0.05f;
+	if( scale > 1.5f ) scale = 1.5f;
+	return spread * ( 1.0f + ( scale - 1.0f ) * g_adsBlend );
+}
+
+struct model_s *Csdroid_AdsViewModel( struct model_s *current )
+{
+	if( g_adsBlend < 0.5f )
+		return current;
+	const char *path = CustomWeapons_AdsModel();
+	char fallback[96];
+	if( !path || !path[0] )
+	{
+		const char *key = CustomWeapons_Key();
+		if( !key || !key[0] )
+			return current;
+		snprintf( fallback, sizeof( fallback ), "models/ironsight/%s.mdl", key );
+		path = fallback;
+	}
+	int index = 0;
+	model_t *model = gEngfuncs.CL_LoadModel( path, &index );
+	return model ? model : current;
+}
+
+int Csdroid_CustomCrosshair( void ) { return 0; }
