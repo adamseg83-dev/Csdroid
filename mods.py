@@ -114,12 +114,16 @@ static const char *g_saveCvars[] = {
 	"r_postfx", "r_bloom", "r_motionblur", "r_tonemap", "r_exposure", "r_contrast", "r_saturation", "r_fisheye",
 	"hud_modern", "hud_scale", "hud_cs2",
 	"cl_player_skins",
-	"mp_custom_weapons_max", "mp_custom_players_max", "mp_weapon_scripts"
+	"mp_custom_weapons_max", "mp_custom_players_max", "mp_weapon_scripts",
+	"hud_killfeed_time", "hud_killfeed_lines", "hud_killfeed_size", "hud_killfeed_x", "hud_killfeed_y",
+	"hud_killfeed_headshot", "hud_killfeed_wallbang",
+	"hud_killfeed_hs_r", "hud_killfeed_hs_g", "hud_killfeed_hs_b",
+	"hud_killfeed_wb_r", "hud_killfeed_wb_g", "hud_killfeed_wb_b"
 };
 
 static void SaveGameSettings()
 {
-	char buf[4096];
+	char buf[16384];
 	int len = 0;
 	len += snprintf( buf + len, sizeof( buf ) - len, "// Csdroid settings\n" );
 	for( size_t i = 0; i < sizeof( g_saveCvars ) / sizeof( g_saveCvars[0] ); i++ )
@@ -144,8 +148,8 @@ public:
 	}
 private:
 	void _Init() override;
-	CMenuSlider s[18];
-	CMenuCheckBox c[11];
+	CMenuSlider s[24];
+	CMenuCheckBox c[13];
 };
 
 static void AddSlider( CMenuCsdroidSettings *menu, CMenuSlider &s, const char *name, const char *cvar,
@@ -202,6 +206,14 @@ void CMenuCsdroidSettings::_Init()
 	AddSlider( this, s[16], "Custom weapons precached", "mp_custom_weapons_max", 0, 32, 1, 80, 740 );
 	AddSlider( this, s[17], "Custom players precached", "mp_custom_players_max", 0, 16, 1, 400, 740 );
 	AddCheck( this, c[10], "Weapon scripts", "mp_weapon_scripts", 720, 740 );
+	AddSlider( this, s[18], "Kill feed time", "hud_killfeed_time", 1, 15, 1, 80, 800 );
+	AddSlider( this, s[19], "Kill feed lines", "hud_killfeed_lines", 1, 8, 1, 280, 800 );
+	AddSlider( this, s[20], "Kill feed size", "hud_killfeed_size", 0.6, 2, 0.1, 480, 800 );
+	AddSlider( this, s[21], "Kill feed X", "hud_killfeed_x", -200, 200, 4, 680, 800 );
+	AddSlider( this, s[22], "Kill feed Y", "hud_killfeed_y", -100, 200, 4, 80, 860 );
+	AddCheck( this, c[11], "Headshot icon", "hud_killfeed_headshot", 280, 860 );
+	AddCheck( this, c[12], "Wallbang icon", "hud_killfeed_wallbang", 480, 860 );
+	AddSlider( this, s[23], "Headshot red", "hud_killfeed_hs_r", 0, 255, 5, 680, 860 );
 }
 
 ADD_MENU( menu_csdroid, CMenuCsdroidSettings, UI_CsdroidSettings_Menu );

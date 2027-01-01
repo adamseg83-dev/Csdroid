@@ -23,6 +23,7 @@
 #include "pm_materials.h"
 
 #include "eventscripts.h"
+#include "csdroid_features.h"
 #include "ev_hldm.h"
 
 #include "r_efx.h"
@@ -587,6 +588,7 @@ void EV_HLDM_FireBullets(int idx,
 	{
 		Vector vecShotSrc = vecSrc;
 		int iShotPenetration = iPenetration;
+		int penetrated = 0;
 		Vector vecDir, vecEnd;
 
 		if ( iBulletType == BULLET_PLAYER_BUCKSHOT )
@@ -647,6 +649,8 @@ void EV_HLDM_FireBullets(int idx,
 			else iShotPenetration--;
 
 			char cTextureType = EV_HLDM_PlayTextureSound(idx, &tr, vecShotSrc, vecEnd, iBulletType, isSky );
+			if( penetrated && EV_IsLocal( idx ) )
+				Csdroid_NotePenetration();
 			bool bSparks = true;
 			int r_smoke, g_smoke, b_smoke;
 			r_smoke = g_smoke = b_smoke = 40;
@@ -686,6 +690,7 @@ void EV_HLDM_FireBullets(int idx,
 				break;
 			}
 
+			penetrated = 1;
 			flDistance = (flDistance - flCurrentDistance) * 0.5;
 			VectorMA( tr.endpos, iPenetration, vecDir, vecShotSrc );
 			VectorMA( vecShotSrc, flDistance, vecDir, vecEnd );

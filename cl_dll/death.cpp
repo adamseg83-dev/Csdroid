@@ -24,6 +24,7 @@
 #include "draw_util.h"
 #include "modern_hud.h"
 #include "strl.h"
+#include "csdroid_features.h"
 
 float color[3];
 
@@ -38,9 +39,10 @@ struct DeathNoticeItem {
 	float *KillerColor;
 	float *VictimColor;
 	int iHeadShotId;
+	int iWallbang;
 };
 
-#define MAX_DEATHNOTICES	4
+#define MAX_DEATHNOTICES	8
 static int DEATHNOTICE_DISPLAY_TIME = 6;
 
 #define DEATHNOTICE_TOP		32
@@ -83,7 +85,11 @@ int CHudDeathNotice :: Draw( float flTime )
 {
 	int x, y, r, g, b, i;
 
-	for( i = 0; i < MAX_DEATHNOTICES; i++ )
+	int maxLines = (int)CVAR_GET_FLOAT( "hud_killfeed_lines" );
+	if( maxLines < 1 ) maxLines = 1;
+	if( maxLines > MAX_DEATHNOTICES ) maxLines = MAX_DEATHNOTICES;
+
+	for( i = 0; i < maxLines; i++ )
 	{
 		if ( rgDeathNoticeList[i].iId == 0 )
 			break;  // we've gone through them all
@@ -96,26 +102,33 @@ int CHudDeathNotice :: Draw( float flTime )
 			continue;
 		}
 
-		rgDeathNoticeList[i].flDisplayTime = min( rgDeathNoticeList[i].flDisplayTime, flTime + DEATHNOTICE_DISPLAY_TIME );
+		float keep = CVAR_GET_FLOAT( "hud_killfeed_time" );
+		if( keep < 1.0f ) keep = 1.0f;
+		if( keep > 15.0f ) keep = 15.0f;
+		rgDeathNoticeList[i].flDisplayTime = min( rgDeathNoticeList[i].flDisplayTime, flTime + keep );
 
 		// Hide when scoreboard drawing. It will break triapi
 		//if ( gViewPort && gViewPort->AllowedToPrintText() )
 		//if ( !gHUD.m_iNoConsolePrint )
 		{
 			// Draw the death notice
+			float scale = CVAR_GET_FLOAT( "hud_killfeed_size" );
+			if( scale < 0.6f ) scale = 0.6f;
+			if( scale > 2.0f ) scale = 2.0f;
+			int row = (int)( 20 * scale );
+			int xOff = (int)CVAR_GET_FLOAT( "hud_killfeed_x" );
+			int yOff = (int)CVAR_GET_FLOAT( "hud_killfeed_y" );
 			if( !g_iUser1 )
-			{
-				y = YRES(DEATHNOTICE_TOP) + 2 + (20 * i);  //!!!
-			}
+				y = YRES(DEATHNOTICE_TOP) + 2 + ( row * i ) + yOff;
 			else
-			{
-				y = ScreenHeight / 5 + 2 + (20 * i);
-			}
+				y = ScreenHeight / 5 + 2 + ( row * i ) + yOff;
 
 			int id = (rgDeathNoticeList[i].iId == -1) ? m_HUD_d_skull : rgDeathNoticeList[i].iId;
-			x = ScreenWidth - DrawUtils::ConsoleStringLen(rgDeathNoticeList[i].szVictim) - (gHUD.GetSpriteRect(id).Width());
-			if( rgDeathNoticeList[i].iHeadShotId )
+			x = ScreenWidth - DrawUtils::ConsoleStringLen(rgDeathNoticeList[i].szVictim) - (gHUD.GetSpriteRect(id).Width()) - xOff;
+			if( rgDeathNoticeList[i].iHeadShotId && CVAR_GET_FLOAT( "hud_killfeed_headshot" ) != 0.0f )
 				x -= gHUD.GetSpriteRect(m_HUD_d_headshot).Width();
+			if( rgDeathNoticeList[i].iWallbang && CVAR_GET_FLOAT( "hud_killfeed_wallbang" ) != 0.0f )
+				x -= 18;
 
 			if( ModernHud::CS2() )
 			{
@@ -147,11 +160,24 @@ int CHudDeathNotice :: Draw( float flTime )
 
 			x += (gHUD.GetSpriteRect(id).Width());
 
-			if( rgDeathNoticeList[i].iHeadShotId)
+			if( rgDeathNoticeList[i].iHeadShotId && CVAR_GET_FLOAT( "hud_killfeed_headshot" ) != 0.0f )
 			{
-				SPR_Set( gHUD.GetSprite(m_HUD_d_headshot), r, g, b );
+				int hr = (int)CVAR_GET_FLOAT( "hud_killfeed_hs_r" );
+				int hg = (int)CVAR_GET_FLOAT( "hud_killfeed_hs_g" );
+				int hb = (int)CVAR_GET_FLOAT( "hud_killfeed_hs_b" );
+				SPR_Set( gHUD.GetSprite(m_HUD_d_headshot), hr, hg, hb );
 				SPR_DrawAdditive( 0, x, y, &gHUD.GetSpriteRect(m_HUD_d_headshot));
 				x += (gHUD.GetSpriteRect(m_HUD_d_headshot).Width());
+			}
+
+			if( rgDeathNoticeList[i].iWallbang && CVAR_GET_FLOAT( "hud_killfeed_wallbang" ) != 0.0f )
+			{
+				int wr = (int)CVAR_GET_FLOAT( "hud_killfeed_wb_r" );
+				int wg = (int)CVAR_GET_FLOAT( "hud_killfeed_wb_g" );
+				int wb = (int)CVAR_GET_FLOAT( "hud_killfeed_wb_b" );
+				FillRGBA( x, y + 4, 14, 8, wr, wg, wb, 220 );
+				DrawUtils::DrawConsoleString( x + 1, y, "W" );
+				x += 18;
 			}
 
 			// Draw victims name (if it was a player that was killed)
@@ -262,13 +288,16 @@ int CHudDeathNotice :: MsgFunc_DeathMsg( const char *pszName, int iSize, void *p
 	}
 
 	rgDeathNoticeList[i].iHeadShotId = headshot;
+	rgDeathNoticeList[i].iWallbang = ( killer_this_player && Csdroid_ConsumeWallbang() ) ? 1 : 0;
 
 	// Find the sprite in the list
 	int spr = gHUD.GetSpriteIndex( killedwith );
 
 	rgDeathNoticeList[i].iId = spr;
 
-	rgDeathNoticeList[i].flDisplayTime = gHUD.m_flTime + hud_deathnotice_time->value;
+	float life = CVAR_GET_FLOAT( "hud_killfeed_time" );
+	if( life < 1.0f ) life = hud_deathnotice_time->value;
+	rgDeathNoticeList[i].flDisplayTime = gHUD.m_flTime + life;
 
 	// Play kill sound
 	if ((killer_this_player || g_iUser2 == killer) &&

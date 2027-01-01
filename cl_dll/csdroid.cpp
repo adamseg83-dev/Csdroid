@@ -14,6 +14,7 @@
 #include "cl_entity.h"
 #include "csdroid.h"
 #include "custom_weapons.h"
+#include "csdroid_features.h"
 #include "environment.h"
 #include "eventscripts.h"
 #include "strl.h"
@@ -168,6 +169,7 @@ void Csdroid_Init( void )
 
 	gEngfuncs.pfnClientCmd( "exec gamesettings.cfg\n" );
 	CustomWeapons_Init();
+	CsdroidFeatures_Init();
 }
 
 float Csdroid_Fov( int currentFov )
@@ -429,4 +431,5 @@ void Csdroid_Frame( float flTime )
 	if( !g_iUser1 )
 		RespawnThink( gHUD.m_Health.m_iHealth );
 	WeatherThink();
+	CsdroidFeatures_Frame( flTime );
 }
