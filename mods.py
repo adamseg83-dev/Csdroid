@@ -103,6 +103,7 @@ UI = ROOT / '3rdparty/mainui_cpp/menus'
 #include "Slider.h"
 #include "CheckBox.h"
 #include "TabView.h"
+#include "Field.h"
 
 static const char *g_saveCvars[] = {
 	"cl_mobile_scale", "cl_vfov", "cl_fov", "viewmodel_fov",
@@ -130,7 +131,11 @@ static const char *g_saveCvars[] = {
 	"cl_minimap_icon_size",
 	"cl_impact", "cl_impact_count", "cl_impact_size", "cl_impact_life", "cl_impact_gravity",
 	"cl_impact_dirt", "cl_impact_metal", "cl_impact_wood", "cl_impact_concrete",
-	"cl_impact_glass", "cl_impact_water", "cl_impact_flesh"
+	"cl_impact_glass", "cl_impact_water", "cl_impact_flesh",
+	"cl_impact_sound", "cl_impact_sound_dir",
+	"cl_impact_sound_dir_dirt", "cl_impact_sound_dir_metal", "cl_impact_sound_dir_wood",
+	"cl_impact_sound_dir_concrete", "cl_impact_sound_dir_glass", "cl_impact_sound_dir_water",
+	"cl_impact_sound_dir_flesh"
 };
 
 static void SaveGameSettings()
@@ -161,7 +166,15 @@ public:
 private:
 	void _Init() override;
 	CMenuSlider s[52];
-	CMenuCheckBox c[31];
+	CMenuCheckBox c[32];
+	CMenuField soundDir;
+	CMenuField soundDirt;
+	CMenuField soundMetal;
+	CMenuField soundWood;
+	CMenuField soundConcrete;
+	CMenuField soundGlass;
+	CMenuField soundWater;
+	CMenuField soundFlesh;
 };
 
 static void AddSlider( CMenuCsdroidSettings *menu, CMenuSlider &s, const char *name, const char *cvar,
@@ -263,6 +276,39 @@ void CMenuCsdroidSettings::_Init()
 	AddCheck( this, c[28], "Glass bits", "cl_impact_glass", 680, 1400 );
 	AddCheck( this, c[29], "Water bits", "cl_impact_water", 80, 1460 );
 	AddCheck( this, c[30], "Flesh bits", "cl_impact_flesh", 220, 1460 );
+	AddCheck( this, c[31], "Impact sounds", "cl_impact_sound", 400, 1460 );
+	soundDir.szName = "Impact sound folder";
+	soundDir.SetRect( 80, 1520, 280, 32 );
+	soundDir.LinkCvar( "cl_impact_sound_dir" );
+	AddItem( soundDir );
+	soundDirt.szName = "Dirt folder";
+	soundDirt.SetRect( 380, 1520, 180, 32 );
+	soundDirt.LinkCvar( "cl_impact_sound_dir_dirt" );
+	AddItem( soundDirt );
+	soundMetal.szName = "Metal folder";
+	soundMetal.SetRect( 580, 1520, 180, 32 );
+	soundMetal.LinkCvar( "cl_impact_sound_dir_metal" );
+	AddItem( soundMetal );
+	soundWood.szName = "Wood folder";
+	soundWood.SetRect( 80, 1580, 180, 32 );
+	soundWood.LinkCvar( "cl_impact_sound_dir_wood" );
+	AddItem( soundWood );
+	soundConcrete.szName = "Concrete folder";
+	soundConcrete.SetRect( 280, 1580, 180, 32 );
+	soundConcrete.LinkCvar( "cl_impact_sound_dir_concrete" );
+	AddItem( soundConcrete );
+	soundGlass.szName = "Glass folder";
+	soundGlass.SetRect( 480, 1580, 180, 32 );
+	soundGlass.LinkCvar( "cl_impact_sound_dir_glass" );
+	AddItem( soundGlass );
+	soundWater.szName = "Water folder";
+	soundWater.SetRect( 80, 1640, 180, 32 );
+	soundWater.LinkCvar( "cl_impact_sound_dir_water" );
+	AddItem( soundWater );
+	soundFlesh.szName = "Flesh folder";
+	soundFlesh.SetRect( 280, 1640, 180, 32 );
+	soundFlesh.LinkCvar( "cl_impact_sound_dir_flesh" );
+	AddItem( soundFlesh );
 }
 
 ADD_MENU( menu_csdroid, CMenuCsdroidSettings, UI_CsdroidSettings_Menu );
