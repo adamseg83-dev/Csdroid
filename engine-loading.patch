@@ -101,7 +101,7 @@ index e03ab78..4bf5af6 100644
  typedef struct
  {
  	int	x1, y1, x2, y2;
-@@ -466,6 +478,282 @@ void SCR_MakeScreenShot( void )
+@@ -466,6 +478,281 @@ void SCR_MakeScreenShot( void )
  	cls.shotname[0] = '\0';
  }
  
@@ -322,18 +322,17 @@ index e03ab78..4bf5af6 100644
 +	double elapsed = Platform_DoubleTime() - scr_load.start;
 +	float eta = -1.0f;
 +
++	ref.dllFuncs.FillRGBA( kRenderNormal, 0, 0, w, h, 12, 14, 18, 255 );
 +	if( cl_loading_bg.value >= 1.0f && scr_load.preview )
 +	{
++		int preview_h = h * 2 / 3;
++		int preview_w = preview_h;
++		int preview_x = ( w - preview_w ) / 2;
++		int preview_y = h / 18;
 +		ref.dllFuncs.GL_SetRenderMode( kRenderNormal );
-+		ref.dllFuncs.R_DrawStretchPic( 0, 0, w, h, 0, 0, 1, 1, scr_load.preview );
++		ref.dllFuncs.R_DrawStretchPic( preview_x, preview_y, preview_w, preview_h, 0, 0, 1, 1, scr_load.preview );
 +		if( cl_loading_bg.value >= 2.0f )
-+			ref.dllFuncs.FillRGBA( kRenderTransColor, 0, 0, w, h, 0, 0, 0, 140 );
-+		else
-+			ref.dllFuncs.FillRGBA( kRenderTransColor, 0, 0, w, h, 0, 0, 0, 90 );
-+	}
-+	else
-+	{
-+		ref.dllFuncs.FillRGBA( kRenderNormal, 0, 0, w, h, 12, 14, 18, 255 );
++			ref.dllFuncs.FillRGBA( kRenderTransColor, preview_x, preview_y, preview_w, preview_h, 0, 0, 0, 140 );
 +	}
 +
 +	if( scr_load.map[0] )
@@ -434,6 +433,20 @@ index e03ab78..4bf5af6 100644
  	Cvar_RegisterVariable( &cl_testlights );
  	Cvar_RegisterVariable( &cl_envshot_size );
  	Cvar_RegisterVariable( &v_dark );
+diff --git a/engine/client/cl_view.c b/engine/client/cl_view.c
+--- a/engine/client/cl_view.c
++++ b/engine/client/cl_view.c
+@@ -562,7 +562,8 @@ void V_PostRender( void )
+ 	}
+ 
+ 	if( draw_2d )
+ 	{
+-		Touch_Draw( false );
++		if( !SCR_LoadingActive() )
++			Touch_Draw( false );
+ 		SCR_RSpeeds();
+ 		SCR_NetSpeeds();
+ 		SCR_DrawPos();
 diff --git a/engine/client/console.c b/engine/client/console.c
 index 09cd876..56eff23 100644
 --- a/engine/client/console.c

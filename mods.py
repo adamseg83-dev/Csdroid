@@ -104,6 +104,9 @@ UI = ROOT / '3rdparty/mainui_cpp/menus'
 #include "CheckBox.h"
 #include "TabView.h"
 #include "Field.h"
+#include "ScrollView.h"
+#include "Action.h"
+#include <string.h>
 
 static const char *g_saveCvars[] = {
 	"cl_mobile_scale", "cl_vfov", "cl_fov", "viewmodel_fov",
@@ -168,10 +171,16 @@ public:
 		SaveGameSettings();
 		Hide();
 	}
-private:
+	void Draw() override;
 	void _Init() override;
+	void ShowTab( int tab );
+	CMenuPicButton done;
+	CMenuAction buildTag;
+	CMenuPicButton tabs[9];
+	CMenuScrollView pages[9];
 	CMenuSlider s[64];
-	CMenuCheckBox c[43];
+	CMenuCheckBox c[48];
+	CMenuAction values[64];
 	CMenuField soundDir;
 	CMenuField soundDirt;
 	CMenuField soundMetal;
@@ -180,163 +189,193 @@ private:
 	CMenuField soundGlass;
 	CMenuField soundWater;
 	CMenuField soundFlesh;
+	int tab;
+	int rows[9];
+	int sliderCount;
 };
 
-static void AddSlider( CMenuCsdroidSettings *menu, CMenuSlider &s, const char *name, const char *cvar,
-	float lo, float hi, float step, int x, int y )
+static CMenuCsdroidSettings *g_settings;
+
+static void TabPressed( CMenuBaseItem *, void *extra )
 {
-	s.SetNameAndStatus( name, name );
-	s.Setup( lo, hi, step );
-	s.LinkCvar( cvar );
-	s.bUpdateImmediately = true;
-	s.SetCoord( x, y );
-	menu->AddItem( s );
+	if( g_settings )
+		g_settings->ShowTab( (int)(intptr_t)extra );
 }
 
-static void AddCheck( CMenuCsdroidSettings *menu, CMenuCheckBox &c, const char *name, const char *cvar, int x, int y )
+void CMenuCsdroidSettings::ShowTab( int next )
 {
-	c.SetNameAndStatus( name, name );
+	tab = next;
+	for( int i = 0; i < 9; i++ )
+	{
+		if( i == tab ) pages[i].Show();
+		else pages[i].Hide();
+	}
+}
+
+static void AddRowCheck( CMenuCsdroidSettings *menu, int page, CMenuCheckBox &c, const char *name, const char *cvar )
+{
+	int y = 8 + menu->rows[page] * 52;
+	c.SetNameAndStatus( name, cvar );
 	c.LinkCvar( cvar );
 	c.bUpdateImmediately = true;
-	c.SetCoord( x, y );
-	menu->AddItem( c );
+	c.SetRect( 16, y, 640, 40 );
+	menu->pages[page].AddItem( c );
+	menu->rows[page]++;
+}
+
+static void AddRowSlider( CMenuCsdroidSettings *menu, int page, CMenuSlider &sl, CMenuAction &value, const char *name, const char *cvar, float lo, float hi, float step )
+{
+	int y = 8 + menu->rows[page] * 52;
+	sl.SetNameAndStatus( name, cvar );
+	sl.Setup( lo, hi, step );
+	sl.LinkCvar( cvar );
+	sl.bUpdateImmediately = true;
+	sl.SetRect( 280, y + 16, 300, 28 );
+	value.szName = "";
+	value.szStatusText = cvar;
+	value.SetRect( 590, y + 8, 90, 36 );
+	value.iFlags |= QMF_INACTIVE;
+	menu->pages[page].AddItem( sl );
+	menu->pages[page].AddItem( value );
+	menu->rows[page]++;
+	menu->sliderCount++;
+}
+
+void CMenuCsdroidSettings::Draw()
+{
+	if( EngFuncs::ClientInGame() )
+		EngFuncs::FillRGBA( 0, 0, ScreenWidth, ScreenHeight, 0, 0, 0, 150 );
+	else
+	{
+		EngFuncs::FillRGBA( 760, 90, 220, 160, 0, 0, 0, 180 );
+		int cx = 870, cy = 170;
+		int size = (int)EngFuncs::GetCvarFloat( "cl_xh_size" );
+		int gap = (int)EngFuncs::GetCvarFloat( "cl_xh_gap" );
+		if( size < 2 ) size = 8;
+		EngFuncs::FillRGBA( cx - gap - size, cy - 1, size, 2, 0, 255, 0, 255 );
+		EngFuncs::FillRGBA( cx + gap, cy - 1, size, 2, 0, 255, 0, 255 );
+		EngFuncs::FillRGBA( cx - 1, cy - gap - size, 2, size, 0, 255, 0, 255 );
+		EngFuncs::FillRGBA( cx - 1, cy + gap, 2, size, 0, 255, 0, 255 );
+	}
+
+	for( int i = 0; i < sliderCount; i++ )
+	{
+		static char texts[64][16];
+		snprintf( texts[i], sizeof( texts[i] ), "%.2f", EngFuncs::GetCvarFloat( values[i].szStatusText ) );
+		values[i].szName = texts[i];
+	}
+
+	CMenuFramework::Draw();
 }
 
 void CMenuCsdroidSettings::_Init()
 {
-	AddButton( "Done", nullptr, PC_DONE, VoidCb( &CMenuCsdroidSettings::SaveAndClose ) );
+	static const char *tabNames[] = {
+		"Display", "Crosshair", "HUD", "Minimap", "Effects", "Weather", "Weapons", "Audio", "Loading"
+	};
+	g_settings = this;
+	tab = 0;
+	sliderCount = 0;
+	memset( rows, 0, sizeof( rows ) );
 
-	AddCheck( this, c[0], "Mobile scale", "cl_mobile_scale", 80, 140 );
-	AddSlider( this, s[0], "Vertical FOV", "cl_vfov", 60, 100, 1, 80, 190 );
-	AddSlider( this, s[1], "Horizontal FOV (0 = auto)", "cl_fov", 0, 120, 1, 80, 250 );
-	AddSlider( this, s[2], "Weapon FOV", "viewmodel_fov", 50, 100, 1, 80, 310 );
-	AddSlider( this, s[3], "Weapon shift Z", "cl_viewmodel_shift_z", -8, 8, 0.5, 80, 370 );
+	done.szName = "Done";
+	done.SetRect( 820, 700, 160, 40 );
+	done.onReleased = VoidCb( &CMenuCsdroidSettings::SaveAndClose );
+	AddItem( done );
 
-	AddCheck( this, c[1], "Keep loadout on respawn", "cl_keep_loadout", 80, 440 );
-	AddSlider( this, s[4], "Recoil strength", "cl_recoil_scale", 0.2, 1.5, 0.05, 80, 490 );
-	AddSlider( this, s[5], "Recoil recovery", "cl_recoil_recover", 0.5, 3.0, 0.05, 80, 550 );
+	buildTag.szName = "Csdroid build phone-fix-1";
+	buildTag.SetRect( 20, 700, 420, 36 );
+	buildTag.iFlags |= QMF_INACTIVE;
+	AddItem( buildTag );
 
-	AddCheck( this, c[2], "Bullet tracers", "cl_tracer", 520, 140 );
-	AddSlider( this, s[6], "Tracer width", "cl_tracer_width", 0.2, 3.0, 0.1, 520, 190 );
-	AddSlider( this, s[7], "Tracer life", "cl_tracer_life", 0.02, 0.3, 0.01, 520, 250 );
+	for( int i = 0; i < 9; i++ )
+	{
+		tabs[i].szName = tabNames[i];
+		tabs[i].SetRect( 20 + ( i % 5 ) * 190, 16 + ( i / 5 ) * 44, 180, 38 );
+		tabs[i].onReleased = CEventCallback( TabPressed, (void *)(intptr_t)i );
+		AddItem( tabs[i] );
+		pages[i].SetRect( 20, 110, 980, 570 );
+		AddItem( pages[i] );
+	}
 
-	AddCheck( this, c[3], "Weather", "cl_weather_fx", 520, 320 );
-	AddSlider( this, s[8], "Weather type 0-3", "cl_weather_type", 0, 3, 1, 520, 370 );
-	AddSlider( this, s[9], "Weather density", "cl_weather_density", 0, 96, 4, 520, 430 );
-	AddSlider( this, s[10], "Weather speed", "cl_weather_speed", 0.2, 3.0, 0.1, 520, 490 );
-	AddCheck( this, c[4], "Weather cycle", "cl_weather_cycle", 520, 550 );
+	AddRowCheck( this, 0, c[0], "Mobile scale", "cl_mobile_scale" );
+	AddRowSlider( this, 0, s[0], values[0], "Vertical FOV", "cl_vfov", 60, 100, 1 );
+	AddRowSlider( this, 0, s[1], values[1], "Horizontal FOV, 0 auto", "cl_fov", 0, 120, 1 );
+	AddRowSlider( this, 0, s[2], values[2], "Weapon FOV", "viewmodel_fov", 50, 100, 1 );
+	AddRowSlider( this, 0, s[3], values[3], "Weapon shift Z", "cl_viewmodel_shift_z", -8, 8, 0.5 );
+	AddRowCheck( this, 0, c[1], "Keep loadout on respawn", "cl_keep_loadout" );
+	AddRowSlider( this, 0, s[4], values[4], "Recoil strength", "cl_recoil_scale", 0.2, 1.5, 0.05 );
+	AddRowSlider( this, 0, s[5], values[5], "Recoil recovery", "cl_recoil_recover", 0.5, 3.0, 0.05 );
 
-	AddCheck( this, c[5], "Post FX", "r_postfx", 80, 620 );
-	AddSlider( this, s[11], "Bloom", "r_bloom", 0, 1, 0.05, 280, 620 );
-	AddSlider( this, s[12], "Motion blur", "r_motionblur", 0, 0.6, 0.05, 480, 620 );
-	AddSlider( this, s[13], "Fisheye", "r_fisheye", 0, 0.6, 0.05, 680, 620 );
-	AddSlider( this, s[14], "Exposure", "r_exposure", -1, 1, 0.05, 280, 680 );
-	AddSlider( this, s[15], "Saturation", "r_saturation", 0, 2, 0.05, 480, 680 );
-	AddCheck( this, c[6], "Tonemap", "r_tonemap", 680, 680 );
-	AddSlider( this, s[16], "Custom weapons precached", "mp_custom_weapons_max", 0, 32, 1, 80, 740 );
-	AddSlider( this, s[17], "Custom players precached", "mp_custom_players_max", 0, 16, 1, 400, 740 );
-	AddCheck( this, c[10], "Weapon scripts", "mp_weapon_scripts", 720, 740 );
-	AddSlider( this, s[18], "Kill feed time", "hud_killfeed_time", 1, 15, 1, 80, 800 );
-	AddSlider( this, s[19], "Kill feed lines", "hud_killfeed_lines", 1, 8, 1, 280, 800 );
-	AddSlider( this, s[20], "Kill feed size", "hud_killfeed_size", 0.6, 2, 0.1, 480, 800 );
-	AddSlider( this, s[21], "Kill feed X", "hud_killfeed_x", -200, 200, 4, 680, 800 );
-	AddSlider( this, s[22], "Kill feed Y", "hud_killfeed_y", -100, 200, 4, 80, 860 );
-	AddCheck( this, c[11], "Headshot icon", "hud_killfeed_headshot", 280, 860 );
-	AddCheck( this, c[12], "Wallbang icon", "hud_killfeed_wallbang", 480, 860 );
-	AddSlider( this, s[23], "Headshot red", "hud_killfeed_hs_r", 0, 255, 5, 680, 860 );
-	AddCheck( this, c[13], "Inspect animation", "cl_inspect", 80, 920 );
-	AddCheck( this, c[14], "Aim down sight", "cl_ads", 280, 920 );
-	AddCheck( this, c[15], "ADS hold", "cl_ads_hold", 480, 920 );
-	AddCheck( this, c[16], "Generic ADS", "cl_ads_generic", 680, 920 );
-	AddSlider( this, s[24], "ADS FOV", "cl_ads_fov", 20, 90, 1, 80, 980 );
-	AddSlider( this, s[25], "ADS speed", "cl_ads_speed", 1, 20, 1, 280, 980 );
-	AddSlider( this, s[26], "ADS sensitivity", "cl_ads_sens", 0.2, 1.5, 0.05, 480, 980 );
-	AddSlider( this, s[27], "ADS spread", "cl_ads_spread", 0.1, 1.5, 0.05, 680, 980 );
-	AddCheck( this, c[17], "Custom crosshair", "cl_xh", 80, 1040 );
-	AddSlider( this, s[28], "Crosshair style 0-5", "cl_xh_style", 0, 5, 1, 280, 1040 );
-	AddSlider( this, s[29], "Crosshair size", "cl_xh_size", 1, 20, 1, 480, 1040 );
-	AddSlider( this, s[30], "Crosshair thickness", "cl_xh_thick", 1, 8, 1, 680, 1040 );
-	AddSlider( this, s[31], "Crosshair gap", "cl_xh_gap", 0, 20, 1, 80, 1100 );
-	AddSlider( this, s[32], "Crosshair red", "cl_xh_r", 0, 255, 5, 280, 1100 );
-	AddSlider( this, s[33], "Crosshair green", "cl_xh_g", 0, 255, 5, 480, 1100 );
-	AddSlider( this, s[34], "Crosshair blue", "cl_xh_b", 0, 255, 5, 680, 1100 );
-	AddCheck( this, c[18], "Crosshair outline", "cl_xh_outline", 80, 1160 );
-	AddCheck( this, c[19], "Centre dot", "cl_xh_dot", 280, 1160 );
-	AddSlider( this, s[35], "Crosshair alpha", "cl_xh_a", 20, 255, 5, 480, 1160 );
-	AddCheck( this, c[20], "Minimap", "cl_minimap", 80, 1220 );
-	AddSlider( this, s[36], "Minimap size", "cl_minimap_size", 64, 280, 4, 280, 1220 );
-	AddSlider( this, s[37], "Minimap position 0-7", "cl_minimap_pos", 0, 7, 1, 480, 1220 );
-	AddSlider( this, s[38], "Minimap zoom", "cl_minimap_zoom", 0.2, 4, 0.1, 680, 1220 );
-	AddCheck( this, c[21], "Minimap rotate", "cl_minimap_rotate", 80, 1280 );
-	AddCheck( this, c[22], "Show enemies always", "cl_minimap_enemies", 280, 1280 );
-	AddSlider( this, s[39], "Minimap alpha", "cl_minimap_alpha", 20, 255, 5, 480, 1280 );
-	AddSlider( this, s[40], "Minimap mode 0-2", "cl_minimap_mode", 0, 2, 1, 680, 1280 );
-	AddCheck( this, c[23], "Impact particles", "cl_impact", 80, 1340 );
-	AddSlider( this, s[41], "Impact count", "cl_impact_count", 1, 6, 1, 280, 1340 );
-	AddSlider( this, s[42], "Impact life", "cl_impact_life", 0.1, 1.0, 0.05, 480, 1340 );
-	AddCheck( this, c[24], "Dirt bits", "cl_impact_dirt", 80, 1400 );
-	AddCheck( this, c[25], "Metal bits", "cl_impact_metal", 220, 1400 );
-	AddCheck( this, c[26], "Wood bits", "cl_impact_wood", 360, 1400 );
-	AddCheck( this, c[27], "Concrete bits", "cl_impact_concrete", 500, 1400 );
-	AddCheck( this, c[28], "Glass bits", "cl_impact_glass", 680, 1400 );
-	AddCheck( this, c[29], "Water bits", "cl_impact_water", 80, 1460 );
-	AddCheck( this, c[30], "Flesh bits", "cl_impact_flesh", 220, 1460 );
-	AddCheck( this, c[31], "Impact sounds", "cl_impact_sound", 400, 1460 );
+	AddRowCheck( this, 1, c[16], "Custom crosshair", "cl_xh" );
+	AddRowSlider( this, 1, s[24], values[6], "Style", "cl_xh_style", 0, 5, 1 );
+	AddRowSlider( this, 1, s[25], values[7], "Size", "cl_xh_size", 1, 30, 1 );
+	AddRowSlider( this, 1, s[26], values[8], "Thickness", "cl_xh_thick", 1, 8, 1 );
+	AddRowSlider( this, 1, s[27], values[9], "Gap", "cl_xh_gap", 0, 20, 1 );
+	AddRowCheck( this, 1, c[17], "Dynamic gap", "cl_xh_dyn" );
+	AddRowSlider( this, 1, s[28], values[10], "Red", "cl_xh_r", 0, 255, 5 );
+	AddRowSlider( this, 1, s[29], values[11], "Green", "cl_xh_g", 0, 255, 5 );
+	AddRowSlider( this, 1, s[30], values[12], "Blue", "cl_xh_b", 0, 255, 5 );
+	AddRowCheck( this, 1, c[18], "Outline", "cl_xh_outline" );
+	AddRowCheck( this, 1, c[19], "Center dot", "cl_xh_dot" );
+
+	AddRowSlider( this, 2, s[18], values[13], "Kill feed time", "hud_killfeed_time", 1, 15, 1 );
+	AddRowSlider( this, 2, s[19], values[14], "Kill feed lines", "hud_killfeed_lines", 1, 8, 1 );
+	AddRowSlider( this, 2, s[20], values[15], "Kill feed size", "hud_killfeed_size", 0.6, 2, 0.1 );
+	AddRowCheck( this, 2, c[11], "Headshot icon", "hud_killfeed_headshot" );
+	AddRowCheck( this, 2, c[12], "Wallbang icon", "hud_killfeed_wallbang" );
+	AddRowCheck( this, 2, c[7], "Modern HUD", "hud_modern" );
+
+	AddRowCheck( this, 3, c[20], "Minimap", "cl_minimap" );
+	AddRowSlider( this, 3, s[36], values[16], "Minimap size", "cl_minimap_size", 64, 280, 4 );
+	AddRowSlider( this, 3, s[37], values[17], "Position 0-7", "cl_minimap_pos", 0, 7, 1 );
+	AddRowSlider( this, 3, s[38], values[18], "Zoom", "cl_minimap_zoom", 0.2, 4, 0.1 );
+	AddRowCheck( this, 3, c[21], "Rotate with view", "cl_minimap_rotate" );
+	AddRowCheck( this, 3, c[22], "Show enemies", "cl_minimap_enemies" );
+	AddRowSlider( this, 3, s[39], values[19], "Opacity", "cl_minimap_alpha", 20, 255, 5 );
+	AddRowSlider( this, 3, s[40], values[20], "Map picture 0-2", "cl_minimap_mode", 0, 2, 1 );
+
+	AddRowCheck( this, 4, c[2], "Bullet tracers", "cl_tracer" );
+	AddRowCheck( this, 4, c[5], "Post FX", "r_postfx" );
+	AddRowSlider( this, 4, s[11], values[21], "Bloom", "r_bloom", 0, 1, 0.05 );
+	AddRowSlider( this, 4, s[12], values[22], "Motion blur", "r_motionblur", 0, 0.6, 0.05 );
+	AddRowSlider( this, 4, s[14], values[23], "Exposure", "r_exposure", -1, 1, 0.05 );
+	AddRowSlider( this, 4, s[15], values[24], "Saturation", "r_saturation", 0, 2, 0.05 );
+	AddRowCheck( this, 4, c[6], "Tonemap", "r_tonemap" );
+	AddRowCheck( this, 4, c[38], "Model PBR", "r_pbr" );
+	AddRowCheck( this, 4, c[39], "PBR viewmodel", "r_pbr_viewmodel" );
+	AddRowCheck( this, 4, c[40], "PBR players", "r_pbr_players" );
+	AddRowSlider( this, 4, s[47], values[25], "Player PBR distance", "r_pbr_players_dist", 0, 2048, 64 );
+
+	AddRowCheck( this, 5, c[3], "Weather", "cl_weather_fx" );
+	AddRowSlider( this, 5, s[8], values[26], "Weather type 0-3", "cl_weather_type", 0, 3, 1 );
+	AddRowSlider( this, 5, s[9], values[27], "Density", "cl_weather_density", 0, 96, 4 );
+	AddRowSlider( this, 5, s[10], values[28], "Speed", "cl_weather_speed", 0.2, 3, 0.1 );
+	AddRowCheck( this, 5, c[4], "Weather cycle", "cl_weather_cycle" );
+
+	AddRowSlider( this, 6, s[16], values[29], "Custom weapons", "mp_custom_weapons_max", 0, 32, 1 );
+	AddRowSlider( this, 6, s[17], values[30], "Custom players", "mp_custom_players_max", 0, 16, 1 );
+	AddRowCheck( this, 6, c[10], "Weapon scripts", "mp_weapon_scripts" );
+	AddRowCheck( this, 6, c[13], "Inspect", "cl_inspect" );
+	AddRowCheck( this, 6, c[14], "Aim down sight", "cl_ads" );
+	AddRowCheck( this, 6, c[15], "ADS hold", "cl_ads_hold" );
+	AddRowSlider( this, 6, s[31], values[31], "ADS FOV", "cl_ads_fov", 40, 90, 1 );
+
+	AddRowCheck( this, 7, c[23], "Impact particles", "cl_impact" );
+	AddRowCheck( this, 7, c[24], "Impact sounds", "cl_impact_sound" );
 	soundDir.szName = "Impact sound folder";
-	soundDir.SetRect( 80, 1520, 280, 32 );
+	soundDir.SetRect( 16, 8 + rows[7] * 52, 640, 40 );
 	soundDir.LinkCvar( "cl_impact_sound_dir" );
-	AddItem( soundDir );
-	soundDirt.szName = "Dirt folder";
-	soundDirt.SetRect( 380, 1520, 180, 32 );
-	soundDirt.LinkCvar( "cl_impact_sound_dir_dirt" );
-	AddItem( soundDirt );
-	soundMetal.szName = "Metal folder";
-	soundMetal.SetRect( 580, 1520, 180, 32 );
-	soundMetal.LinkCvar( "cl_impact_sound_dir_metal" );
-	AddItem( soundMetal );
-	soundWood.szName = "Wood folder";
-	soundWood.SetRect( 80, 1580, 180, 32 );
-	soundWood.LinkCvar( "cl_impact_sound_dir_wood" );
-	AddItem( soundWood );
-	soundConcrete.szName = "Concrete folder";
-	soundConcrete.SetRect( 280, 1580, 180, 32 );
-	soundConcrete.LinkCvar( "cl_impact_sound_dir_concrete" );
-	AddItem( soundConcrete );
-	soundGlass.szName = "Glass folder";
-	soundGlass.SetRect( 480, 1580, 180, 32 );
-	soundGlass.LinkCvar( "cl_impact_sound_dir_glass" );
-	AddItem( soundGlass );
-	soundWater.szName = "Water folder";
-	soundWater.SetRect( 80, 1640, 180, 32 );
-	soundWater.LinkCvar( "cl_impact_sound_dir_water" );
-	AddItem( soundWater );
-	soundFlesh.szName = "Flesh folder";
-	soundFlesh.SetRect( 280, 1640, 180, 32 );
-	soundFlesh.LinkCvar( "cl_impact_sound_dir_flesh" );
-	AddItem( soundFlesh );
+	pages[7].AddItem( soundDir );
+	rows[7]++;
 
-	AddCheck( this, c[32], "Loading screen", "cl_loadingscreen", 80, 1700 );
-	AddCheck( this, c[33], "Loading stage text", "cl_loading_stage", 280, 1700 );
-	AddCheck( this, c[34], "Loading file name", "cl_loading_file", 520, 1700 );
-	AddCheck( this, c[35], "Loading ETA", "cl_loading_eta", 80, 1760 );
-	AddCheck( this, c[36], "Console while loading", "cl_loading_console", 280, 1760 );
-	AddCheck( this, c[37], "Faster map load", "cl_fastload", 560, 1760 );
-	AddSlider( this, s[43], "Load bar red", "cl_loading_bar_r", 0, 255, 5, 80, 1820 );
-	AddSlider( this, s[44], "Load bar green", "cl_loading_bar_g", 0, 255, 5, 280, 1820 );
-	AddSlider( this, s[45], "Load bar blue", "cl_loading_bar_b", 0, 255, 5, 480, 1820 );
-	AddSlider( this, s[46], "Load background 0-2", "cl_loading_bg", 0, 2, 1, 680, 1820 );
+	AddRowCheck( this, 8, c[32], "Loading screen", "cl_loadingscreen" );
+	AddRowCheck( this, 8, c[33], "Loading stage", "cl_loading_stage" );
+	AddRowCheck( this, 8, c[35], "Loading ETA", "cl_loading_eta" );
+	AddRowCheck( this, 8, c[37], "Faster map load", "cl_fastload" );
+	AddRowSlider( this, 8, s[46], values[32], "Load background 0-2", "cl_loading_bg", 0, 2, 1 );
 
-	AddCheck( this, c[38], "Model PBR", "r_pbr", 80, 1880 );
-	AddCheck( this, c[39], "PBR viewmodel", "r_pbr_viewmodel", 280, 1880 );
-	AddCheck( this, c[40], "PBR players", "r_pbr_players", 520, 1880 );
-	AddCheck( this, c[41], "PBR emissive", "r_pbr_emissive", 80, 1940 );
-	AddSlider( this, s[47], "Player PBR distance", "r_pbr_players_dist", 0, 2048, 64, 280, 1940 );
-	AddSlider( this, s[48], "Specular", "r_pbr_specular", 0, 2, 0.1, 560, 1940 );
-	AddSlider( this, s[49], "Normal strength", "r_pbr_normal", 0, 2, 0.1, 80, 2000 );
-	AddSlider( this, s[50], "PBR ambient", "r_pbr_ambient", 0, 1, 0.05, 280, 2000 );
-	AddSlider( this, s[51], "Light X", "r_pbr_light_x", -1, 1, 0.1, 480, 2000 );
-	AddSlider( this, s[52], "Light Y", "r_pbr_light_y", -1, 1, 0.1, 680, 2000 );
-	AddSlider( this, s[53], "Light Z", "r_pbr_light_z", -1, 1, 0.1, 80, 2060 );
+	ShowTab( 0 );
 }
 
 ADD_MENU( menu_csdroid, CMenuCsdroidSettings, UI_CsdroidSettings_Menu );

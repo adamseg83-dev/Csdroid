@@ -187,7 +187,20 @@ static void DrawMinimap( void )
 	FillRGBA( x, y, size, size, 0, 0, 0, alpha );
 	if( g_mapTex && CVAR_GET_FLOAT( "cl_minimap_mode" ) != 0.0f )
 	{
+		gRenderAPI.GL_SelectTexture( 0 );
 		gRenderAPI.GL_Bind( 0, g_mapTex );
+		gEngfuncs.pTriAPI->RenderMode( kRenderTransTexture );
+		gEngfuncs.pTriAPI->Color4ub( 255, 255, 255, alpha );
+		gEngfuncs.pTriAPI->Begin( TRI_QUADS );
+		gEngfuncs.pTriAPI->TexCoord2f( 0, 0 );
+		gEngfuncs.pTriAPI->Vertex3f( x, y, 0 );
+		gEngfuncs.pTriAPI->TexCoord2f( 1, 0 );
+		gEngfuncs.pTriAPI->Vertex3f( x + size, y, 0 );
+		gEngfuncs.pTriAPI->TexCoord2f( 1, 1 );
+		gEngfuncs.pTriAPI->Vertex3f( x + size, y + size, 0 );
+		gEngfuncs.pTriAPI->TexCoord2f( 0, 1 );
+		gEngfuncs.pTriAPI->Vertex3f( x, y + size, 0 );
+		gEngfuncs.pTriAPI->End();
 	}
 
 	cl_entity_t *local = gEngfuncs.GetLocalPlayer();
@@ -354,7 +367,7 @@ void CsdroidFeatures_Init( void )
 	CVAR_CREATE( "cl_xh_dot", "0", FCVAR_ARCHIVE );
 	CVAR_CREATE( "cl_xh_dot_size", "2", FCVAR_ARCHIVE );
 
-	CVAR_CREATE( "cl_minimap", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_minimap", "1", FCVAR_ARCHIVE );
 	CVAR_CREATE( "cl_minimap_size", "140", FCVAR_ARCHIVE );
 	CVAR_CREATE( "cl_minimap_shape", "0", FCVAR_ARCHIVE );
 	CVAR_CREATE( "cl_minimap_pos", "0", FCVAR_ARCHIVE );

@@ -113,6 +113,11 @@ static void CmdSaveSettings( void )
 	gEngfuncs.pfnClientCmd( "host_writeconfig\n" );
 }
 
+static void CmdOpenSettings( void )
+{
+	gEngfuncs.pfnClientCmd( "menu_csdroid\n" );
+}
+
 float CL_RecoilRecover( void )
 {
 	float recover = CVAR_GET_FLOAT( "cl_recoil_recover" );
@@ -160,6 +165,7 @@ void Csdroid_Init( void )
 	gEngfuncs.pfnAddCommand( "csdroid_tdm", CmdTdm );
 	gEngfuncs.pfnAddCommand( "csdroid_dm", CmdDm );
 	gEngfuncs.pfnAddCommand( "csdroid_savesettings", CmdSaveSettings );
+	gEngfuncs.pfnAddCommand( "csdroid_settings", CmdOpenSettings );
 
 	g_savedWeapons = g_lastWeapons = 0;
 	g_dead = false;
@@ -168,6 +174,7 @@ void Csdroid_Init( void )
 	g_weatherApplied = -1;
 
 	gEngfuncs.pfnClientCmd( "exec gamesettings.cfg\n" );
+	gEngfuncs.pfnClientCmd( "touch_addbutton csdroid_settings touch/gfx/settings csdroid_settings 0.90 0.02 0.99 0.12 255 255 255 180 0\n" );
 	CustomWeapons_Init();
 	CsdroidFeatures_Init();
 }
