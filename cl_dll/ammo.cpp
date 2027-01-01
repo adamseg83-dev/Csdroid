@@ -21,6 +21,7 @@
 #include "hud.h"
 #include "cvardef.h"
 #include "cl_util.h"
+#include "csdroid_features.h"
 #include "parsemsg.h"
 #include "pm_shared.h"
 
@@ -629,6 +630,12 @@ int CHudAmmo::MsgFunc_CurWeapon(const char *pszName, int iSize, void *pbuf )
 		return 1;
 
 	m_pWeapon = pWeapon;
+
+	if( Csdroid_CustomCrosshair() )
+	{
+		HideCrosshair();
+		return 1;
+	}
 
 	if( gHUD.m_iFOV >= 90 )
 	{ // normal crosshairs
@@ -1605,6 +1612,8 @@ void CHudAmmo::DrawCrosshair( int weaponId )
 
 void CHudAmmo::DrawCrosshair()
 {
+	if( Csdroid_CustomCrosshair() )
+		return;
 	if( g_iUser1 && g_iUser1 != OBS_IN_EYE )
 		return;
 

@@ -121,7 +121,10 @@ static const char *g_saveCvars[] = {
 	"hud_killfeed_wb_r", "hud_killfeed_wb_g", "hud_killfeed_wb_b",
 	"cl_inspect",
 	"cl_ads", "cl_ads_hold", "cl_ads_fov", "cl_ads_speed", "cl_ads_sens", "cl_ads_spread", "cl_ads_generic",
-	"mp_ads_spread"
+	"mp_ads_spread",
+	"cl_xh", "cl_xh_style", "cl_xh_size", "cl_xh_thick", "cl_xh_gap", "cl_xh_dyn",
+	"cl_xh_r", "cl_xh_g", "cl_xh_b", "cl_xh_a", "cl_xh_outline", "cl_xh_outline_thick",
+	"cl_xh_dot", "cl_xh_dot_size"
 };
 
 static void SaveGameSettings()
@@ -151,8 +154,8 @@ public:
 	}
 private:
 	void _Init() override;
-	CMenuSlider s[28];
-	CMenuCheckBox c[17];
+	CMenuSlider s[40];
+	CMenuCheckBox c[20];
 };
 
 static void AddSlider( CMenuCsdroidSettings *menu, CMenuSlider &s, const char *name, const char *cvar,
@@ -225,6 +228,17 @@ void CMenuCsdroidSettings::_Init()
 	AddSlider( this, s[25], "ADS speed", "cl_ads_speed", 1, 20, 1, 280, 980 );
 	AddSlider( this, s[26], "ADS sensitivity", "cl_ads_sens", 0.2, 1.5, 0.05, 480, 980 );
 	AddSlider( this, s[27], "ADS spread", "cl_ads_spread", 0.1, 1.5, 0.05, 680, 980 );
+	AddCheck( this, c[17], "Custom crosshair", "cl_xh", 80, 1040 );
+	AddSlider( this, s[28], "Crosshair style 0-5", "cl_xh_style", 0, 5, 1, 280, 1040 );
+	AddSlider( this, s[29], "Crosshair size", "cl_xh_size", 1, 20, 1, 480, 1040 );
+	AddSlider( this, s[30], "Crosshair thickness", "cl_xh_thick", 1, 8, 1, 680, 1040 );
+	AddSlider( this, s[31], "Crosshair gap", "cl_xh_gap", 0, 20, 1, 80, 1100 );
+	AddSlider( this, s[32], "Crosshair red", "cl_xh_r", 0, 255, 5, 280, 1100 );
+	AddSlider( this, s[33], "Crosshair green", "cl_xh_g", 0, 255, 5, 480, 1100 );
+	AddSlider( this, s[34], "Crosshair blue", "cl_xh_b", 0, 255, 5, 680, 1100 );
+	AddCheck( this, c[18], "Crosshair outline", "cl_xh_outline", 80, 1160 );
+	AddCheck( this, c[19], "Centre dot", "cl_xh_dot", 280, 1160 );
+	AddSlider( this, s[35], "Crosshair alpha", "cl_xh_a", 20, 255, 5, 480, 1160 );
 }
 
 ADD_MENU( menu_csdroid, CMenuCsdroidSettings, UI_CsdroidSettings_Menu );

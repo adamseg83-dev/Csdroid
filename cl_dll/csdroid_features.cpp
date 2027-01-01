@@ -7,6 +7,8 @@
 #include "studio.h"
 #include "r_studioint.h"
 #include "custom_weapons.h"
+#include "draw_util.h"
+#include <math.h>
 
 #include <string.h>
 #include <strings.h>
@@ -80,6 +82,7 @@ static void CmdAdsUp( void );
 static void EnsureIronDir( void );
 static int g_ads;
 static float g_adsBlend;
+static void DrawCrosshairShape( void );
 
 void CsdroidFeatures_Init( void )
 {
@@ -112,10 +115,27 @@ void CsdroidFeatures_Init( void )
 	gEngfuncs.pfnAddCommand( "-ads", CmdAdsUp );
 	gEngfuncs.pfnAddCommand( "ads", CmdAdsDown );
 	EnsureIronDir();
+
+	CVAR_CREATE( "cl_xh", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_xh_style", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_xh_size", "6", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_xh_thick", "2", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_xh_gap", "4", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_xh_dyn", "3", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_xh_r", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_xh_g", "255", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_xh_b", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_xh_a", "220", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_xh_outline", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_xh_outline_thick", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_xh_dot", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_xh_dot_size", "2", FCVAR_ARCHIVE );
 }
 
 void CsdroidFeatures_Draw( void )
 {
+	if( Csdroid_CustomCrosshair() && !g_iUser1 )
+		DrawCrosshairShape();
 }
 
 void CsdroidFeatures_Frame( float flTime )
@@ -242,4 +262,69 @@ struct model_s *Csdroid_AdsViewModel( struct model_s *current )
 	return model ? model : current;
 }
 
-int Csdroid_CustomCrosshair( void ) { return 0; }
+int Csdroid_CustomCrosshair( void )
+{
+	return CVAR_GET_FLOAT( "cl_xh" ) != 0.0f;
+}
+
+static void DrawBar( int x, int y, int w, int h, int r, int g, int b, int a )
+{
+	if( w > 0 && h > 0 )
+		FillRGBA( x, y, w, h, r, g, b, a );
+}
+
+static void DrawCrosshairShape( void )
+{
+	int style = (int)CVAR_GET_FLOAT( "cl_xh_style" );
+	int len = (int)CVAR_GET_FLOAT( "cl_xh_size" );
+	int thick = (int)CVAR_GET_FLOAT( "cl_xh_thick" );
+	int gap = (int)CVAR_GET_FLOAT( "cl_xh_gap" );
+	int r = (int)CVAR_GET_FLOAT( "cl_xh_r" );
+	int g = (int)CVAR_GET_FLOAT( "cl_xh_g" );
+	int b = (int)CVAR_GET_FLOAT( "cl_xh_b" );
+	int a = (int)CVAR_GET_FLOAT( "cl_xh_a" );
+	if( len < 1 ) len = 1;
+	if( thick < 1 ) thick = 1;
+	if( style == 2 )
+		gap += (int)( gHUD.m_flTime * 0 ) + (int)CVAR_GET_FLOAT( "cl_xh_dyn" );
+	int cx = ScreenWidth / 2;
+	int cy = ScreenHeight / 2;
+	int outline = CVAR_GET_FLOAT( "cl_xh_outline" ) != 0.0f;
+	int ot = (int)CVAR_GET_FLOAT( "cl_xh_outline_thick" );
+	if( ot < 1 ) ot = 1;
+
+	if( style == 4 )
+	{
+		int rad = len;
+		for( int i = 0; i < 24; i++ )
+		{
+			float a0 = i * 6.2831853f / 24.0f;
+			int x = cx + (int)( cosf( a0 ) * rad );
+			int y = cy + (int)( sinf( a0 ) * rad );
+			DrawBar( x, y, thick, thick, r, g, b, a );
+		}
+	}
+	else if( style != 3 )
+	{
+		if( outline )
+		{
+			DrawBar( cx - gap - len - ot, cy - thick / 2 - ot, len + ot * 2, thick + ot * 2, 0, 0, 0, a );
+			DrawBar( cx + gap - ot, cy - thick / 2 - ot, len + ot * 2, thick + ot * 2, 0, 0, 0, a );
+			if( style != 5 )
+				DrawBar( cx - thick / 2 - ot, cy - gap - len - ot, thick + ot * 2, len + ot * 2, 0, 0, 0, a );
+			DrawBar( cx - thick / 2 - ot, cy + gap - ot, thick + ot * 2, len + ot * 2, 0, 0, 0, a );
+		}
+		DrawBar( cx - gap - len, cy - thick / 2, len, thick, r, g, b, a );
+		DrawBar( cx + gap, cy - thick / 2, len, thick, r, g, b, a );
+		if( style != 5 )
+			DrawBar( cx - thick / 2, cy - gap - len, thick, len, r, g, b, a );
+		DrawBar( cx - thick / 2, cy + gap, thick, len, r, g, b, a );
+	}
+
+	if( style == 3 || CVAR_GET_FLOAT( "cl_xh_dot" ) != 0.0f )
+	{
+		int ds = (int)CVAR_GET_FLOAT( "cl_xh_dot_size" );
+		if( ds < 1 ) ds = 1;
+		DrawBar( cx - ds / 2, cy - ds / 2, ds, ds, r, g, b, a );
+	}
+}
