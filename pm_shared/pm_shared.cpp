@@ -56,6 +56,109 @@ char pm_grgszTextureName[MAX_TEXTURES][MAX_TEXTURENAME_LENGHT];
 char pm_grgchTextureType[MAX_TEXTURES];
 
 playermove_t *pmove = nullptr;
+
+// ---- Warzone movement (sprint) and tactical slide. Client and server share
+// the same rules so prediction stays in sync. Client side is active only on a
+// local server (host_serverstate), so remote servers keep stock movement.
+#ifdef CLIENT_DLL
+extern int CL_WarzoneMove( void );
+extern int CL_WarzoneSlide( void );
+#define PM_WZ_MOVE_ON()  ( CL_WarzoneMove() != 0 )
+#define PM_WZ_SLIDE_ON() ( CL_WarzoneSlide() != 0 )
+#else
+#define PM_WZ_MOVE_ON()  ( sv_warzone_movement.value > 0.0f )
+#define PM_WZ_SLIDE_ON() ( sv_warzone_slide.value > 0.0f )
+#endif
+
+#define PM_WZ_SPRINT_MULT     1.25f
+#define PM_WZ_SLIDE_MS        800.0f
+#define PM_WZ_SLIDE_MINSPEED  250.0f
+#define PM_WZ_SLIDE_MAXSPEED  460.0f
+#define PM_WZ_SLIDE_BOOST     1.12f
+#define PM_WZ_SLIDE_FRICTION  0.18f
+
+static qboolean PM_WzSliding( void )
+{
+	return pmove->fuser1 > 0.0f;
+}
+
+static qboolean PM_WzSprint( void )
+{
+	if( !PM_WZ_MOVE_ON() || pmove->dead || pmove->waterlevel >= 2 )
+		return FALSE;
+
+	if( PM_WzSliding() )
+		return FALSE;
+
+	// forward run only, not while crouched or backpedalling
+	if( !( pmove->cmd.buttons & IN_FORWARD ) || ( pmove->cmd.buttons & ( IN_DUCK | IN_BACK )))
+		return FALSE;
+
+	if( pmove->cmd.forwardmove <= 0.0f )
+		return FALSE;
+
+	return TRUE;
+}
+
+static void PM_WzSlideStart( qboolean pressed )
+{
+	float spd, target, scale;
+
+	if( !pressed || !PM_WZ_MOVE_ON() || !PM_WZ_SLIDE_ON() )
+		return;
+
+	if( PM_WzSliding() || pmove->dead || pmove->onground == -1 || pmove->waterlevel >= 2 )
+		return;
+
+	if( pmove->flags & FL_ONTRAIN )
+		return;
+
+	// the slide comes out of a sprint: forward input and enough ground speed
+	if( !( pmove->cmd.buttons & IN_FORWARD ) || pmove->cmd.forwardmove <= 0.0f )
+		return;
+
+	spd = sqrt( pmove->velocity[0] * pmove->velocity[0] + pmove->velocity[1] * pmove->velocity[1] );
+
+	if( spd < PM_WZ_SLIDE_MINSPEED )
+		return;
+
+	target = spd * PM_WZ_SLIDE_BOOST;
+	if( target > PM_WZ_SLIDE_MAXSPEED ) target = PM_WZ_SLIDE_MAXSPEED;
+	if( target < spd ) target = spd;
+	scale = target / spd;
+
+	pmove->velocity[0] *= scale;
+	pmove->velocity[1] *= scale;
+	pmove->fuser1 = PM_WZ_SLIDE_MS;
+	pmove->bInDuck = TRUE;
+}
+
+static qboolean PM_WzSlideKeep( void )
+{
+	float spd;
+
+	if( !PM_WzSliding() )
+		return FALSE;
+
+	// end the slide on jump, crouch release, leaving the ground or in water
+	if( pmove->dead || pmove->onground == -1 || pmove->waterlevel >= 2 ||
+		!( pmove->cmd.buttons & IN_DUCK ) || ( pmove->cmd.buttons & IN_JUMP ))
+	{
+		pmove->fuser1 = 0.0f;
+		return FALSE;
+	}
+
+	spd = sqrt( pmove->velocity[0] * pmove->velocity[0] + pmove->velocity[1] * pmove->velocity[1] );
+
+	if( spd < 90.0f )
+	{
+		pmove->fuser1 = 0.0f;
+		return FALSE;
+	}
+
+	return TRUE;
+}
+
 int g_onladder = FALSE;
 
 void PM_SwapTextures(int i, int j)
@@ -926,6 +1029,17 @@ void PM_WalkMove()
 	fmove = pmove->cmd.forwardmove;
 	smove = pmove->cmd.sidemove;
 
+	if( PM_WzSliding() )
+	{
+		fmove = 0.0f;
+		smove = 0.0f;
+	}
+	else if( PM_WzSprint() )
+	{
+		fmove *= PM_WZ_SPRINT_MULT;
+		smove *= PM_WZ_SPRINT_MULT;
+	}
+
 	// Zero out z components of movement vectors
 	pmove->forward[2] = 0;
 	pmove->right[2] = 0;
@@ -948,10 +1062,15 @@ void PM_WalkMove()
 	wishspeed = VectorNormalize(wishdir);
 
 	// Clamp to server defined max speed
-	if (wishspeed > pmove->maxspeed)
+	float maxspeed = pmove->maxspeed;
+
+	if( PM_WzSprint() )
+		maxspeed *= PM_WZ_SPRINT_MULT;
+
+	if (wishspeed > maxspeed)
 	{
-		VectorScale(wishvel, pmove->maxspeed / wishspeed, wishvel);
-		wishspeed = pmove->maxspeed;
+		VectorScale(wishvel, maxspeed / wishspeed, wishvel);
+		wishspeed = maxspeed;
 	}
 
 	// Set pmove velocity
@@ -1131,6 +1250,9 @@ void PM_Friction()
 
 		// player friction?
 		friction *= pmove->friction;
+
+		if( PM_WzSliding() )
+			friction *= PM_WZ_SLIDE_FRICTION;
 
 		// Bleed off some speed, but if we have less than the bleed
 		// threshhold, bleed the theshold amount.
@@ -1324,6 +1446,13 @@ void PM_AirMove()
 	fmove = pmove->cmd.forwardmove;
 	smove = pmove->cmd.sidemove;
 
+	qboolean wzSprint = PM_WzSprint();
+	if( wzSprint )
+	{
+		fmove *= PM_WZ_SPRINT_MULT;
+		smove *= PM_WZ_SPRINT_MULT;
+	}
+
 	// Zero out z components of movement vectors
 	pmove->forward[2] = 0;
 	pmove->right[2] = 0;
@@ -1346,10 +1475,14 @@ void PM_AirMove()
 	wishspeed = VectorNormalize(wishdir);
 
 	// Clamp to server defined max speed
-	if (wishspeed > pmove->maxspeed)
+	float maxspeed = pmove->maxspeed;
+	if( wzSprint )
+		maxspeed *= PM_WZ_SPRINT_MULT;
+
+	if (wishspeed > maxspeed)
 	{
-		VectorScale(wishvel, pmove->maxspeed/wishspeed, wishvel);
-		wishspeed = pmove->maxspeed;
+		VectorScale(wishvel, maxspeed/wishspeed, wishvel);
+		wishspeed = maxspeed;
 	}
 
 	PM_AirAccelerate(wishdir, wishspeed, pmove->movevars->airaccelerate);
@@ -2333,6 +2466,8 @@ void PM_NoClip()
 // movement logic runs, thus making onground == -1 thus making PM_Friction get skipped and
 // running PM_AirMove, which doesn't crop velocity to maxspeed like the ground / other
 // movement logic does.
+int CL_Bhop( void );
+
 void PM_PreventMegaBunnyJumping()
 {
 	// Current player speed
@@ -2429,7 +2564,7 @@ void PM_Jump()
 	}
 
 	// don't pogo stick
-	if (pmove->oldbuttons & IN_JUMP)
+	if (pmove->oldbuttons & IN_JUMP && !CL_Bhop())
 	{
 		return;
 	}
@@ -2444,7 +2579,8 @@ void PM_Jump()
 	// In the air now.
 	pmove->onground = -1;
 
-	PM_PreventMegaBunnyJumping();
+	if( !CL_Bhop() )
+		PM_PreventMegaBunnyJumping();
 
 	float fvel = Length(pmove->velocity);
 	float fvol = 1.0f;
@@ -2495,6 +2631,16 @@ void PM_Jump()
 	}
 
 	pmove->fuser2 = 1315.789429;
+	if( CL_Bhop() )
+	{
+		pmove->fuser2 = 0;
+		const float spd = sqrt( pmove->velocity[0] * pmove->velocity[0] + pmove->velocity[1] * pmove->velocity[1] );
+		if( spd > 100.0f && spd < pmove->maxspeed * 2.0f )
+		{
+			pmove->velocity[0] *= 1.08f;
+			pmove->velocity[1] *= 1.08f;
+		}
+	}
 
 	// Decay it for simulation
 	PM_FixupGravityVelocity();
@@ -2682,7 +2828,14 @@ void PM_DropPunchAngle(vec_t *punchangle)
 	float len;
 
 	len = VectorNormalize(punchangle);
-	len -= (10.0 + len * 0.5) * pmove->frametime;
+	{
+		float recover = 1.0f;
+#ifdef CLIENT_DLL
+		extern float CL_RecoilRecover( void );
+		recover = CL_RecoilRecover();
+#endif
+		len -= (10.0 + len * 0.5) * recover * pmove->frametime;
+	}
 	len = max(len, 0.0f);
 
 	VectorScale(punchangle, len, punchangle);
@@ -2797,6 +2950,16 @@ void PM_ReduceTimers()
 			pmove->fuser2 = 0;
 		}
 	}
+
+	if (pmove->fuser1 > 0.0)
+	{
+		pmove->fuser1 -= pmove->cmd.msec;
+
+		if (pmove->fuser1 < 0.0)
+		{
+			pmove->fuser1 = 0;
+		}
+	}
 }
 
 qboolean PM_ShouldDoSpectMode()
@@ -2876,7 +3039,11 @@ void PM_PlayerMove(qboolean server)
 		}
 	}
 
+	qboolean wzDuckPressed = (pmove->cmd.buttons & IN_DUCK) && !(pmove->oldbuttons & IN_DUCK);
+	PM_WzSlideStart( wzDuckPressed );
+
 	PM_Duck();
+	PM_WzSlideKeep();
 	PM_UpdateStepSound();
 
 	// Don't run ladder code if dead or on a train

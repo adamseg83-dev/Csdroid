@@ -16,6 +16,8 @@
 // Big thanks to Chicken Fortress developers
 // for this code.
 #include <assert.h>
+#include "loadout.h"
+#include "csdroid.h"
 #include "hud.h"
 #include "cl_util.h"
 #include "const.h"
@@ -872,12 +874,23 @@ int CStudioModelRenderer::StudioDrawModel(int flags)
 	}
 
 	m_pRenderModel = m_pCurrentEntity->model;
+
+	if( m_pCurrentEntity == gEngfuncs.GetViewModel( ))
+	{
+		model_t *customModel = Loadout_ViewModel( m_pRenderModel );
+		if( customModel )
+			m_pRenderModel = customModel;
+	}
+
 	m_pStudioHeader = (studiohdr_t *)IEngineStudio.Mod_Extradata(m_pRenderModel);
 
 	IEngineStudio.StudioSetHeader(m_pStudioHeader);
 	IEngineStudio.SetRenderModel(m_pRenderModel);
 
 	StudioSetUpTransform(0);
+
+	if( m_pCurrentEntity == gEngfuncs.GetViewModel( ))
+		Csdroid_ViewModelScale( &(*m_protationmatrix)[0][0], m_vRenderOrigin, m_vNormal );
 
 	if (flags & STUDIO_RENDER)
 	{
