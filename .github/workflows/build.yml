@@ -34,6 +34,7 @@ jobs:
           git apply --verbose csdroid/engine.patch
           git apply --verbose csdroid/engine-postfx.patch
           git apply --verbose csdroid/engine-loading.patch
+          git apply --verbose csdroid/engine-pbr.patch
           git -C csdroid apply --verbose csdroid-regamedll.patch
 
       - name: Pulihkan cache

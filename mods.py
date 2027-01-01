@@ -137,7 +137,10 @@ static const char *g_saveCvars[] = {
 	"cl_impact_sound_dir_concrete", "cl_impact_sound_dir_glass", "cl_impact_sound_dir_water",
 	"cl_impact_sound_dir_flesh",
 	"cl_loadingscreen", "cl_loading_stage", "cl_loading_file", "cl_loading_eta", "cl_loading_console",
-	"cl_loading_bar_r", "cl_loading_bar_g", "cl_loading_bar_b", "cl_loading_bg", "cl_fastload"
+	"cl_loading_bar_r", "cl_loading_bar_g", "cl_loading_bar_b", "cl_loading_bg", "cl_fastload",
+	"r_pbr", "r_pbr_viewmodel", "r_pbr_players", "r_pbr_players_dist",
+	"r_pbr_specular", "r_pbr_normal", "r_pbr_light_x", "r_pbr_light_y", "r_pbr_light_z",
+	"r_pbr_ambient", "r_pbr_emissive"
 };
 
 static void SaveGameSettings()
@@ -167,8 +170,8 @@ public:
 	}
 private:
 	void _Init() override;
-	CMenuSlider s[56];
-	CMenuCheckBox c[38];
+	CMenuSlider s[64];
+	CMenuCheckBox c[43];
 	CMenuField soundDir;
 	CMenuField soundDirt;
 	CMenuField soundMetal;
@@ -322,6 +325,18 @@ void CMenuCsdroidSettings::_Init()
 	AddSlider( this, s[44], "Load bar green", "cl_loading_bar_g", 0, 255, 5, 280, 1820 );
 	AddSlider( this, s[45], "Load bar blue", "cl_loading_bar_b", 0, 255, 5, 480, 1820 );
 	AddSlider( this, s[46], "Load background 0-2", "cl_loading_bg", 0, 2, 1, 680, 1820 );
+
+	AddCheck( this, c[38], "Model PBR", "r_pbr", 80, 1880 );
+	AddCheck( this, c[39], "PBR viewmodel", "r_pbr_viewmodel", 280, 1880 );
+	AddCheck( this, c[40], "PBR players", "r_pbr_players", 520, 1880 );
+	AddCheck( this, c[41], "PBR emissive", "r_pbr_emissive", 80, 1940 );
+	AddSlider( this, s[47], "Player PBR distance", "r_pbr_players_dist", 0, 2048, 64, 280, 1940 );
+	AddSlider( this, s[48], "Specular", "r_pbr_specular", 0, 2, 0.1, 560, 1940 );
+	AddSlider( this, s[49], "Normal strength", "r_pbr_normal", 0, 2, 0.1, 80, 2000 );
+	AddSlider( this, s[50], "PBR ambient", "r_pbr_ambient", 0, 1, 0.05, 280, 2000 );
+	AddSlider( this, s[51], "Light X", "r_pbr_light_x", -1, 1, 0.1, 480, 2000 );
+	AddSlider( this, s[52], "Light Y", "r_pbr_light_y", -1, 1, 0.1, 680, 2000 );
+	AddSlider( this, s[53], "Light Z", "r_pbr_light_z", -1, 1, 0.1, 80, 2060 );
 }
 
 ADD_MENU( menu_csdroid, CMenuCsdroidSettings, UI_CsdroidSettings_Menu );

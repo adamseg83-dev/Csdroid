@@ -86,7 +86,7 @@ diff --git a/ref/gl/gl_rmain.c b/ref/gl/gl_rmain.c
 +	if( bloom <= 0.0f && blur <= 0.0f && exposure == 0.0f && contrast <= 0.0f && saturation == 1.0f && fisheye <= 0.0f && !tonemap )
 +		return;
 +
-+	pglGetIntegerv( GL_VIEWPORT, vp );
++	pglGetIntegerv( 0x0BA2, vp ); /* GL_VIEWPORT */
 +	if( !texture || !R_GetTexture( texture )->texnum )
 +		texture = GL_CreateTexture( "*csdroid_postfx", 4, 4, NULL, TF_IMAGE );
 +
