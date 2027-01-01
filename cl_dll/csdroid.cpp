@@ -13,6 +13,7 @@
 #include "com_model.h"
 #include "cl_entity.h"
 #include "csdroid.h"
+#include "custom_weapons.h"
 #include "environment.h"
 #include "eventscripts.h"
 #include "strl.h"
@@ -166,6 +167,7 @@ void Csdroid_Init( void )
 	g_weatherApplied = -1;
 
 	gEngfuncs.pfnClientCmd( "exec gamesettings.cfg\n" );
+	CustomWeapons_Init();
 }
 
 float Csdroid_Fov( int currentFov )
@@ -195,7 +197,7 @@ float Csdroid_Fov( int currentFov )
 
 void Csdroid_ViewModelScale( float *rotationMatrix, const float *renderOrigin, const float *forward )
 {
-	const float vmfov = cv_vmfov ? cv_vmfov->value : 68.0f;
+	const float vmfov = CustomWeapons_ViewFov( cv_vmfov ? cv_vmfov->value : 68.0f );
 	if( vmfov < 50.0f || vmfov > 120.0f )
 		return;
 
@@ -214,9 +216,13 @@ void Csdroid_ViewModelScale( float *rotationMatrix, const float *renderOrigin, c
 				+ ( c == 3 ? renderOrigin[r] : 0.0f );
 	}
 
-	if( cv_vm_x ) rotationMatrix[3] += cv_vm_x->value;
-	if( cv_vm_y ) rotationMatrix[7] += cv_vm_y->value;
-	if( cv_vm_z ) rotationMatrix[11] += cv_vm_z->value;
+	float ox = cv_vm_x ? cv_vm_x->value : 0.0f;
+	float oy = cv_vm_y ? cv_vm_y->value : 0.0f;
+	float oz = cv_vm_z ? cv_vm_z->value : 0.0f;
+	CustomWeapons_ViewOffset( &ox, &oy, &oz );
+	rotationMatrix[3] += ox;
+	rotationMatrix[7] += oy;
+	rotationMatrix[11] += oz;
 }
 
 static void ReadColor( const char *text, int *r, int *g, int *b, int dr, int dg, int db )
@@ -228,7 +234,7 @@ static void ReadColor( const char *text, int *r, int *g, int *b, int dr, int dg,
 
 void FX_Tracer( int idx, const float *src, const float *end, const float *right )
 {
-	if( !cv_tracer || cv_tracer->value == 0.0f )
+	if( !cv_tracer || cv_tracer->value == 0.0f || !CustomWeapons_TracerEnabled() )
 		return;
 
 	static int sprite = 0;
@@ -259,6 +265,7 @@ void FX_Tracer( int idx, const float *src, const float *end, const float *right 
 
 	int r, g, b;
 	ReadColor( cv_tracer_color ? cv_tracer_color->string : NULL, &r, &g, &b, 255, 200, 80 );
+	CustomWeapons_TracerColor( &r, &g, &b );
 	Vector finish( end[0], end[1], end[2] );
 	gEngfuncs.pEfxAPI->R_BeamPoints( start, finish, sprite,
 		cv_tracer_life ? cv_tracer_life->value : 0.06f,
@@ -414,6 +421,7 @@ void Csdroid_Frame( float flTime )
 	if( map && strcmp( lastMap, map ) )
 	{
 		strlcpy( lastMap, map, sizeof( lastMap ) );
+		CustomWeapons_Reload();
 		if( cv_mode && cv_mode->value > 0.0f && CVAR_GET_FLOAT( "host_serverstate" ) != 0.0f )
 			ApplyMode( (int)cv_mode->value );
 	}

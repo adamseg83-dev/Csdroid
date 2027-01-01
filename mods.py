@@ -113,7 +113,8 @@ static const char *g_saveCvars[] = {
 	"cl_recoil_scale", "cl_recoil_recover",
 	"r_postfx", "r_bloom", "r_motionblur", "r_tonemap", "r_exposure", "r_contrast", "r_saturation", "r_fisheye",
 	"hud_modern", "hud_scale", "hud_cs2",
-	"cl_player_skins"
+	"cl_player_skins",
+	"mp_custom_weapons_max", "mp_custom_players_max", "mp_weapon_scripts"
 };
 
 static void SaveGameSettings()
@@ -143,8 +144,8 @@ public:
 	}
 private:
 	void _Init() override;
-	CMenuSlider s[16];
-	CMenuCheckBox c[10];
+	CMenuSlider s[18];
+	CMenuCheckBox c[11];
 };
 
 static void AddSlider( CMenuCsdroidSettings *menu, CMenuSlider &s, const char *name, const char *cvar,
@@ -198,6 +199,9 @@ void CMenuCsdroidSettings::_Init()
 	AddSlider( this, s[14], "Exposure", "r_exposure", -1, 1, 0.05, 280, 680 );
 	AddSlider( this, s[15], "Saturation", "r_saturation", 0, 2, 0.05, 480, 680 );
 	AddCheck( this, c[6], "Tonemap", "r_tonemap", 680, 680 );
+	AddSlider( this, s[16], "Custom weapons precached", "mp_custom_weapons_max", 0, 32, 1, 80, 740 );
+	AddSlider( this, s[17], "Custom players precached", "mp_custom_players_max", 0, 16, 1, 400, 740 );
+	AddCheck( this, c[10], "Weapon scripts", "mp_weapon_scripts", 720, 740 );
 }
 
 ADD_MENU( menu_csdroid, CMenuCsdroidSettings, UI_CsdroidSettings_Menu );
@@ -207,3 +211,265 @@ patch('3rdparty/mainui_cpp/menus/Configuration.cpp', r'class CMenuOptions', 'voi
 patch('3rdparty/mainui_cpp/menus/Configuration.cpp', r'AddButton\( L\( "GameUI_Video" \)',
       '\tAddButton( "Csdroid settings", "FOV, recoil, weather, tracers and effects.", PC_CUSTOMIZE, UI_CsdroidSettings_Menu, QMF_NOTIFY );\n\t',
       after=False)
+
+# ---- Paginated buy and class menus fed by folder scan ----
+def replace_once(path, old, new):
+    f = ROOT / path
+    s = f.read_text()
+    if new in s:
+        return
+    assert old in s, (path, old)
+    f.write_text(s.replace(old, new, 1))
+
+replace_once('3rdparty/mainui_cpp/menus/client/BuyMenu.cpp', '#include "CheckBox.h"',
+      '#include "CheckBox.h"\n#include <dirent.h>\n#include <stdio.h>\n#include <string.h>\n#include <sys/stat.h>')
+replace_once('3rdparty/mainui_cpp/menus/client/BuyMenu.cpp', 'BuyMenuWeaponInfo weapons[10];',
+      'BuyMenuWeaponInfo weapons[48];\n\tCMenuAction *weaponButtons[48];\n\tint buyPage;\n\tint buyCategory;')
+replace_once('3rdparty/mainui_cpp/menus/client/BuyMenu.cpp',
+      'CMenuAction *btn = AddButton( key, L( labelKey.String() ), pt, pressCb );',
+      'CMenuAction *btn = AddButton( key, info.command && !strncmp( info.command, "buy_custom", 10 ) ? info.name : L( labelKey.String() ), pt, pressCb );\n\t\tweaponButtons[numWeapons] = btn;')
+patch('3rdparty/mainui_cpp/menus/client/BuyMenu.cpp', r'void CClientMainBuyMenu::_Init\(\)',
+      r'''static void CustomBuy_Next( CMenuBaseItem *item, void * );
+static void CustomBuy_Prev( CMenuBaseItem *item, void * );
+static char g_customName[48][32];
+static char g_customCmd[48][24];
+static char g_customCat[48][16];
+static int g_customCount;
+''', after=False)
+patch('3rdparty/mainui_cpp/menus/client/BuyMenu.cpp', r'void CClientMainBuyMenu::_Init\(\)',
+      r'''
+static void CustomScanBuy()
+{
+	g_customCount = 0;
+	char root[260];
+	char gameDir[64] = "cstrike";
+	EngFuncs::GetGameDir( gameDir );
+	snprintf( root, sizeof( root ), "%s/models/weapons", gameDir );
+	DIR *dir = opendir( root );
+	if( !dir )
+		return;
+	char folders[48][48];
+	int n = 0;
+	while( dirent *ent = readdir( dir ) )
+	{
+		if( ent->d_name[0] == '.' || n >= 48 )
+			continue;
+		char child[320];
+		snprintf( child, sizeof( child ), "%s/%s", root, ent->d_name );
+		struct stat st;
+		if( stat( child, &st ) || !S_ISDIR( st.st_mode ) )
+			continue;
+		DIR *sub = opendir( child );
+		int hasView = 0;
+		if( sub )
+		{
+			while( dirent *file = readdir( sub ) )
+			{
+				if( !strncasecmp( file->d_name, "v_", 2 ) )
+					hasView = 1;
+			}
+			closedir( sub );
+		}
+		if( !hasView )
+			continue;
+		strncpy( folders[n++], ent->d_name, 47 );
+	}
+	closedir( dir );
+	for( int i = 0; i < n; i++ )
+		for( int j = i + 1; j < n; j++ )
+			if( strcasecmp( folders[j], folders[i] ) < 0 )
+			{
+				char tmp[48];
+				strcpy( tmp, folders[i] );
+				strcpy( folders[i], folders[j] );
+				strcpy( folders[j], tmp );
+			}
+	for( int i = 0; i < n && g_customCount < 48; i++ )
+	{
+		char script[300];
+		snprintf( script, sizeof( script ), "%s/scripts/weapons/%s.txt", gameDir, folders[i] );
+		char category[16] = "rifle";
+		char display[32];
+		strncpy( display, folders[i], 31 );
+		FILE *fp = fopen( script, "r" );
+		if( fp )
+		{
+			char line[160], key[32], value[64];
+			while( fgets( line, sizeof( line ), fp ) )
+			{
+				if( sscanf( line, "%31s %63s", key, value ) != 2 )
+					continue;
+				if( !strcasecmp( key, "category" ) ) strncpy( category, value, 15 );
+				if( !strcasecmp( key, "name" ) ) strncpy( display, value, 31 );
+			}
+			fclose( fp );
+		}
+		static const char *known[] = { "p228","scout","xm1014","mac10","aug","elite","elites","fiveseven","ump45","sg550","galil","famas","usp","glock","glock18","awp","mp5","m249","m3","m4a1","tmp","g3sg1","deagle","sg552","ak47","p90", NULL };
+		char baseName[24] = "";
+		fp = fopen( script, "r" );
+		if( fp )
+		{
+			char line[160], key[32], value[64];
+			while( fgets( line, sizeof( line ), fp ) )
+				if( sscanf( line, "%31s %63s", key, value ) == 2 && !strcasecmp( key, "base" ) )
+					strncpy( baseName, value, 23 );
+			fclose( fp );
+		}
+		int knownBase = 0;
+		for( int k = 0; known[k]; k++ )
+			if( baseName[0] && !strcasecmp( baseName, known[k] ) )
+				knownBase = 1;
+		if( !knownBase )
+			continue;
+		strncpy( g_customName[g_customCount], display, 31 );
+		strncpy( g_customCat[g_customCount], category, 15 );
+		snprintf( g_customCmd[g_customCount], 24, "buy_custom %d", g_customCount );
+		g_customCount++;
+	}
+}
+
+static void CustomBuy_Add( CClientBaseBuyMenu *menu, const char *category )
+{
+	CustomScanBuy();
+	for( int i = 0; i < g_customCount; i++ )
+	{
+		if( strcasecmp( g_customCat[i], category ) )
+			continue;
+		menu->AddWeapon( BuyMenuWeaponInfo{ g_customName[i], "ak47", g_customCmd[i], g_customName[i] } );
+	}
+	if( menu->numWeapons > 6 )
+	{
+		menu->AddButton( '9', "Prev", Point( 100, 450 ), CEventCallback( CustomBuy_Prev ) );
+		menu->AddButton( '8', "Next", Point( 220, 450 ), CEventCallback( CustomBuy_Next ) );
+	}
+}
+
+static void CustomBuy_Page( CClientBaseBuyMenu *menu, int delta )
+{
+	const int perPage = 6;
+	menu->buyPage += delta;
+	int pages = ( menu->numWeapons + perPage - 1 ) / perPage;
+	if( pages < 1 ) pages = 1;
+	if( menu->buyPage < 0 ) menu->buyPage = 0;
+	if( menu->buyPage >= pages ) menu->buyPage = pages - 1;
+	for( int i = 0; i < menu->numWeapons; i++ )
+	{
+		if( !menu->weaponButtons[i] )
+			continue;
+		const bool show = i >= menu->buyPage * perPage && i < ( menu->buyPage + 1 ) * perPage;
+		menu->weaponButtons[i]->SetVisibility( show );
+		menu->weaponButtons[i]->pos.y = 180 + ( i - menu->buyPage * perPage ) * 42;
+	}
+}
+
+static void CustomBuy_Next( CMenuBaseItem *item, void * )
+{
+	CustomBuy_Page( static_cast<CClientBaseBuyMenu *>( item->Parent() ), 1 );
+}
+
+static void CustomBuy_Prev( CMenuBaseItem *item, void * )
+{
+	CustomBuy_Page( static_cast<CClientBaseBuyMenu *>( item->Parent() ), -1 );
+}
+
+''', after=False)
+
+for fn, cat, last in [
+    ('CClientPistolsTMenu', 'pistol', 'AddWeapon( BuyMenuWeaponInfo{ "Elites", "elites", "elites", "Elites" });'),
+    ('CClientPistolsCTMenu', 'pistol', 'AddWeapon( BuyMenuWeaponInfo{ "FiveSeven", "fiveseven", "fiveseven", "FiveSeven" });'),
+    ('CClientShotgunsMenu', 'shotgun', 'AddWeapon( BuyMenuWeaponInfo{ "xm1014", "xm1014", "xm1014",\t"XM1014" });'),
+    ('CClientSubMachineGunsTMenu', 'smg', 'AddWeapon( BuyMenuWeaponInfo{ "P90", "p90", "p90", "P90" });'),
+    ('CClientSubMachineGunsCTMenu', 'smg', 'AddWeapon( BuyMenuWeaponInfo{ "P90", "p90", "p90", "P90" });'),
+    ('CClientRiflesTMenu', 'rifle', 'AddWeapon( BuyMenuWeaponInfo{ "G3SG1", "g3sg1", "g3sg1", "G3SG1" });'),
+    ('CClientRiflesCTMenu', 'rifle', 'AddWeapon( BuyMenuWeaponInfo{ "AWP_CT", "awp", "awp", "AWP" });'),
+    ('CClientMachineGunsMenu', 'machinegun', 'AddWeapon( BuyMenuWeaponInfo{ "M249", "m249", "m249", "M249" });'),
+]:
+    marker = f'void {fn}::_Init()'
+    text = (ROOT / '3rdparty/mainui_cpp/menus/client/BuyMenu.cpp').read_text()
+    start = text.find(marker)
+    end = text.find('\n}', start)
+    block = text[start:end]
+    if 'CustomBuy_Add' not in block:
+        text = text[:end] + f'\n\tbuyPage = 0;\n\tCustomBuy_Add( this, "{cat}" );\n\tCustomBuy_Page( this, 0 );' + text[end:]
+        (ROOT / '3rdparty/mainui_cpp/menus/client/BuyMenu.cpp').write_text(text)
+
+replace_once('3rdparty/mainui_cpp/menus/client/JoinClass.cpp', '#include "PlayerModelView.h"',
+      '#include "PlayerModelView.h"\n#include <dirent.h>\n#include <stdio.h>\n#include <string.h>\n#include <sys/stat.h>')
+patch('3rdparty/mainui_cpp/menus/client/JoinClass.cpp', r'void CClientJoinClassT::_Init\(\)\n\{',
+      r'''
+	static char customCmd[16][32];
+	static char customLabel[16][32];
+	char gameDir[64] = "cstrike";
+	EngFuncs::GetGameDir( gameDir );
+	char root[260];
+	snprintf( root, sizeof( root ), "%s/models/players", gameDir );
+	DIR *dir = opendir( root );
+	int added = 0;
+	if( dir )
+	{
+		char folders[16][32];
+		int n = 0;
+		while( dirent *ent = readdir( dir ) )
+		{
+			if( ent->d_name[0] == '.' || n >= 16 )
+				continue;
+			strncpy( folders[n++], ent->d_name, 31 );
+		}
+		closedir( dir );
+		for( int i = 0; i < n; i++ )
+			for( int j = i + 1; j < n; j++ )
+				if( strcasecmp( folders[j], folders[i] ) < 0 )
+				{
+					char tmp[32];
+					strcpy( tmp, folders[i] );
+					strcpy( folders[i], folders[j] );
+					strcpy( folders[j], tmp );
+				}
+		for( int i = 0; i < n && added < 4; i++ )
+		{
+			snprintf( customCmd[added], 32, "joinclass 1\\ncustom_model %d\\n", i );
+			strncpy( customLabel[added], folders[i], 31 );
+			AddButton( '7' + added, customLabel[added], customCmd[added], Point( 100, 480 + added * 36 ) );
+			added++;
+		}
+	}
+''')
+patch('3rdparty/mainui_cpp/menus/client/JoinClass.cpp', r'void CClientJoinClassCT::_Init\(\)\n\{',
+      r'''
+	static char customCmdCt[16][32];
+	static char customLabelCt[16][32];
+	char gameDirCt[64] = "cstrike";
+	EngFuncs::GetGameDir( gameDirCt );
+	char rootCt[260];
+	snprintf( rootCt, sizeof( rootCt ), "%s/models/players", gameDirCt );
+	DIR *dirCt = opendir( rootCt );
+	int addedCt = 0;
+	if( dirCt )
+	{
+		char folders[16][32];
+		int n = 0;
+		while( dirent *ent = readdir( dirCt ) )
+		{
+			if( ent->d_name[0] == '.' || n >= 16 )
+				continue;
+			strncpy( folders[n++], ent->d_name, 31 );
+		}
+		closedir( dirCt );
+		for( int i = 0; i < n && addedCt < 4; i++ )
+		{
+			snprintf( customCmdCt[addedCt], 32, "joinclass 1\\ncustom_model %d\\n", i );
+			strncpy( customLabelCt[addedCt], folders[i], 31 );
+			AddButton( '7' + addedCt, customLabelCt[addedCt], customCmdCt[addedCt], Point( 100, 480 + addedCt * 36 ) );
+			addedCt++;
+		}
+	}
+''')
+join_path = ROOT / '3rdparty/mainui_cpp/menus/client/JoinClass.cpp'
+join_text = join_path.read_text()
+join_text = join_text.replace('command.Format( "joinclass %d", entry.joinClass );',
+                              'command.Format( "joinclass %d\\ncustom_model\\n", entry.joinClass );')
+if 'strstr( sz, "custom_model" )' not in join_text:
+    join_text = join_text.replace('if( idx >= TOTAL_CLASSES )\n\t\t\t\tshowModel = false;',
+        'if( idx >= TOTAL_CLASSES )\n\t\t\t{\n\t\t\t\tif( strstr( sz, "custom_model" ) )\n\t\t\t\t{\n\t\t\t\t\tcommand = sz;\n\t\t\t\t\tloctext = sz;\n\t\t\t\t}\n\t\t\t\telse\n\t\t\t\t\tshowModel = false;\n\t\t\t}')
+join_path.write_text(join_text)
+

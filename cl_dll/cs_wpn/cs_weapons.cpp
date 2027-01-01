@@ -46,6 +46,7 @@
 #include "cl_entity.h"
 
 #include "pm_shared.h"
+#include "custom_weapons.h"
 #include "GameStudioModelRenderer.h"
 #include "ammohistory.h"
 #ifndef min
@@ -433,6 +434,7 @@ BOOL CBasePlayerWeapon :: DefaultDeploy( const char *szViewModel, const char *sz
 	if ( !CanDeploy() )
 		return FALSE;
 
+	szViewModel = CustomWeapons_ViewModel( m_iId, szViewModel );
 	gEngfuncs.CL_LoadModel( szViewModel, &m_pPlayer->pev->viewmodel );
 
 	SendWeaponAnim( iAnim, skiplocal );
@@ -521,6 +523,8 @@ Vector CBaseEntity::FireBullets3 ( Vector vecSrc, Vector vecDirShooting, float f
 {
 	float x, y, z;
 
+	CustomWeapons_AdjustBullet( &flSpread, &flRangeModifier, &iDamage );
+
 	if ( pevAttacker )
 	{
 		x = UTIL_SharedRandomFloat(shared_rand, -0.5, 0.5) + UTIL_SharedRandomFloat(shared_rand + 1, -0.5, 0.5);
@@ -549,6 +553,7 @@ Handles weapon firing, reloading, etc.
 void CBasePlayerWeapon::ItemPostFrame( void )
 {
 	int button = m_pPlayer->pev->button;
+	CustomWeapons_BlockPrimary( m_iId, button & IN_ATTACK );
 
 	if (!HasSecondaryAttack())
 		button &= ~IN_ATTACK2;
@@ -619,8 +624,13 @@ void CBasePlayerWeapon::ItemPostFrame( void )
 		if ((!m_iClip && pszAmmo1()) || (iMaxClip() == WEAPON_NOCLIP && !m_pPlayer->m_rgAmmo[m_iPrimaryAmmoType]))
 			m_fFireOnEmpty = TRUE;
 
-		if (m_pPlayer->m_bCanShoot == true)
+		if (m_pPlayer->m_bCanShoot == true && !CustomWeapons_BlockPrimary( m_iId, 1 ))
+		{
+			const float previousNext = m_flNextPrimaryAttack;
+			const int previousClip = m_iClip;
 			PrimaryAttack();
+			CustomWeapons_AfterAttack( m_iId, &m_flNextPrimaryAttack, previousNext, previousClip, m_iClip );
+		}
 	}
 	else if (m_pPlayer->pev->button & IN_RELOAD && iMaxClip() != WEAPON_NOCLIP && !m_fInReload)
 	{
