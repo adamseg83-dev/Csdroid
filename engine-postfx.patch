@@ -1,0 +1,175 @@
+diff --git a/ref/gl/gl_local.h b/ref/gl/gl_local.h
+--- a/ref/gl/gl_local.h
++++ b/ref/gl/gl_local.h
+@@ -815,6 +815,16 @@
+ extern convar_t r_ripple;
+ extern convar_t r_ripple_updatetime;
+ extern convar_t r_ripple_spawntime;
+ extern convar_t r_large_lightmaps;
++extern convar_t r_postfx;
++extern convar_t r_bloom;
++extern convar_t r_motionblur;
++extern convar_t r_tonemap;
++extern convar_t r_exposure;
++extern convar_t r_contrast;
++extern convar_t r_saturation;
++extern convar_t r_fisheye;
+ extern convar_t r_scene_scale;
+ 
+ //
+diff --git a/ref/gl/gl_opengl.c b/ref/gl/gl_opengl.c
+--- a/ref/gl/gl_opengl.c
++++ b/ref/gl/gl_opengl.c
+@@ -39,6 +39,14 @@
+ CVAR_DEFINE_AUTO( r_ripple, "0", FCVAR_GLCONFIG, "enable software-like water texture ripple simulation" );
+ CVAR_DEFINE_AUTO( r_ripple_updatetime, "0.05", FCVAR_GLCONFIG, "how fast ripple simulation is" );
+ CVAR_DEFINE_AUTO( r_ripple_spawntime, "0.1", FCVAR_GLCONFIG, "how fast new ripples spawn" );
++CVAR_DEFINE_AUTO( r_postfx, "0", FCVAR_ARCHIVE, "master switch for cheap mobile post processing" );
++CVAR_DEFINE_AUTO( r_bloom, "0", FCVAR_ARCHIVE, "bloom strength, 0 off" );
++CVAR_DEFINE_AUTO( r_motionblur, "0", FCVAR_ARCHIVE, "motion blur strength, 0 off" );
++CVAR_DEFINE_AUTO( r_tonemap, "0", FCVAR_ARCHIVE, "simple tonemap, 0 off" );
++CVAR_DEFINE_AUTO( r_exposure, "0", FCVAR_ARCHIVE, "brightness, -1 to 1" );
++CVAR_DEFINE_AUTO( r_contrast, "0", FCVAR_ARCHIVE, "contrast, 0 to 1" );
++CVAR_DEFINE_AUTO( r_saturation, "1", FCVAR_ARCHIVE, "saturation, 1 is unchanged" );
++CVAR_DEFINE_AUTO( r_fisheye, "0", FCVAR_ARCHIVE, "bodycam fisheye, 0 off" );
+ CVAR_DEFINE_AUTO( r_large_lightmaps, "0", FCVAR_GLCONFIG|FCVAR_LATCH, "enable larger lightmap atlas textures (might break custom renderer mods)" );
+ CVAR_DEFINE_AUTO( r_scene_scale, "1.0", FCVAR_GLCONFIG, "render the 3D scene at this fraction of the window resolution (0.1 to 8.0), HUD is unaffected" );
+ 
+@@ -1266,6 +1274,14 @@
+ 	gEngfuncs.Cvar_RegisterVariable( &gl_test );
+ 	gEngfuncs.Cvar_RegisterVariable( &gl_wireframe );
+ 	gEngfuncs.Cvar_RegisterVariable( &gl_msaa );
++	gEngfuncs.Cvar_RegisterVariable( &r_postfx );
++	gEngfuncs.Cvar_RegisterVariable( &r_bloom );
++	gEngfuncs.Cvar_RegisterVariable( &r_motionblur );
++	gEngfuncs.Cvar_RegisterVariable( &r_tonemap );
++	gEngfuncs.Cvar_RegisterVariable( &r_exposure );
++	gEngfuncs.Cvar_RegisterVariable( &r_contrast );
++	gEngfuncs.Cvar_RegisterVariable( &r_saturation );
++	gEngfuncs.Cvar_RegisterVariable( &r_fisheye );
+ 	gEngfuncs.Cvar_RegisterVariable( &gl_stencilbits );
+ 	gEngfuncs.Cvar_RegisterVariable( &gl_round_down );
+ 	gEngfuncs.Cvar_RegisterVariable( &gl_overbright );
+diff --git a/ref/gl/gl_rmain.c b/ref/gl/gl_rmain.c
+--- a/ref/gl/gl_rmain.c
++++ b/ref/gl/gl_rmain.c
+@@ -1088,6 +1088,118 @@
+ 	RI.farClip = 0;
+ }
+ 
++static void R_PostQuad( float x, float y, float w, float h )
++{
++	pglBegin( GL_QUADS );
++		pglTexCoord2f( 0.0f, 0.0f ); pglVertex2f( x, y );
++		pglTexCoord2f( 1.0f, 0.0f ); pglVertex2f( x + w, y );
++		pglTexCoord2f( 1.0f, 1.0f ); pglVertex2f( x + w, y + h );
++		pglTexCoord2f( 0.0f, 1.0f ); pglVertex2f( x, y + h );
++	pglEnd();
++}
++
++// One cheap fullscreen pass. Each effect is skipped while its cvar is 0.
++static void R_MobilePostFX( void )
++{
++	static int texture, prev, width, height;
++	int vp[4];
++	matrix4x4 m;
++	const float bloom = bound( 0.0f, r_bloom.value, 1.0f );
++	const float blur = bound( 0.0f, r_motionblur.value, 0.6f );
++	const float exposure = bound( -1.0f, r_exposure.value, 1.0f );
++	const float contrast = bound( 0.0f, r_contrast.value, 1.0f );
++	const float saturation = bound( 0.0f, r_saturation.value, 2.0f );
++	const float fisheye = bound( 0.0f, r_fisheye.value, 0.6f );
++	const int tonemap = r_tonemap.value > 0.0f;
++
++	if( r_postfx.value == 0.0f )
++		return;
++	if( bloom <= 0.0f && blur <= 0.0f && exposure == 0.0f && contrast <= 0.0f && saturation == 1.0f && fisheye <= 0.0f && !tonemap )
++		return;
++
++	pglGetIntegerv( GL_VIEWPORT, vp );
++	if( !texture || !R_GetTexture( texture )->texnum )
++		texture = GL_CreateTexture( "*csdroid_postfx", 4, 4, NULL, TF_IMAGE );
++
++	Matrix4x4_CreateOrtho( m, 0, 1, 0, 1, -1, 1 );
++	pglMatrixMode( GL_PROJECTION );
++	GL_LoadMatrix( m );
++	Matrix4x4_LoadIdentity( m );
++	pglMatrixMode( GL_MODELVIEW );
++	GL_LoadMatrix( m );
++	GL_Cull( GL_NONE );
++	pglDisable( GL_DEPTH_TEST );
++	pglDepthMask( GL_FALSE );
++	pglDisable( GL_ALPHA_TEST );
++	pglEnable( GL_TEXTURE_2D );
++	pglEnable( GL_BLEND );
++
++	GL_Bind( XASH_TEXTURE0, texture );
++	pglCopyTexImage2D( GL_TEXTURE_2D, 0, GL_RGB, vp[0], vp[1], vp[2], vp[3], 0 );
++	pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
++	pglTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
++
++	pglDisable( GL_BLEND );
++	pglColor4f( 1.0f + exposure * 0.35f, 1.0f + exposure * 0.35f, 1.0f + exposure * 0.35f, 1.0f );
++	if( fisheye > 0.0f )
++	{
++		const float inset = fisheye * 0.08f;
++		R_PostQuad( inset, inset, 1.0f - inset * 2.0f, 1.0f - inset * 2.0f );
++	}
++	else R_PostQuad( 0.0f, 0.0f, 1.0f, 1.0f );
++
++	pglEnable( GL_BLEND );
++	if( saturation < 1.0f )
++	{
++		pglBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
++		pglColor4f( 0.5f, 0.5f, 0.5f, 1.0f - saturation );
++		R_PostQuad( 0.0f, 0.0f, 1.0f, 1.0f );
++	}
++	if( contrast > 0.0f || tonemap )
++	{
++		pglBlendFunc( GL_DST_COLOR, GL_SRC_COLOR );
++		pglColor4f( 1.0f, 1.0f, 1.0f, 1.0f );
++		R_PostQuad( 0.0f, 0.0f, 1.0f, 1.0f );
++	}
++	if( bloom > 0.0f )
++	{
++		pglBlendFunc( GL_SRC_ALPHA, GL_ONE );
++		pglColor4f( 1.0f, 1.0f, 1.0f, bloom * 0.25f );
++		R_PostQuad( 0.0f, 0.0f, 1.0f, 1.0f );
++	}
++	if( blur > 0.0f && prev && width == vp[2] && height == vp[3] )
++	{
++		GL_Bind( XASH_TEXTURE0, prev );
++		pglBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
++		pglColor4f( 1.0f, 1.0f, 1.0f, blur );
++		R_PostQuad( 0.0f, 0.0f, 1.0f, 1.0f );
++	}
++
++	if( !prev || !R_GetTexture( prev )->texnum )
++		prev = GL_CreateTexture( "*csdroid_prev", 4, 4, NULL, TF_IMAGE );
++	GL_Bind( XASH_TEXTURE0, prev );
++	pglCopyTexImage2D( GL_TEXTURE_2D, 0, GL_RGB, vp[0], vp[1], vp[2], vp[3], 0 );
++	width = vp[2];
++	height = vp[3];
++
++	pglColor4f( 1.0f, 1.0f, 1.0f, 1.0f );
++	pglDisable( GL_BLEND );
++	pglEnable( GL_DEPTH_TEST );
++	pglDepthMask( GL_TRUE );
++	GL_Cull( GL_FRONT );
++}
++
+ /*
+ ===============
+ R_RenderFrame
+@@ -1125,7 +1237,11 @@
+ 	tr.realframecount++; // right called after viewmodel events
+ 	R_RenderScene();
+ 
+-	return;
++	if( FBitSet( RI.rvp.flags, RF_DRAW_WORLD ) && !FBitSet( RI.rvp.flags, RF_DRAW_CUBEMAP|RF_ONLY_CLIENTDRAW ))
++		R_MobilePostFX();
++
++	return;
+ }
+ 
+ #if XASH_WIN32

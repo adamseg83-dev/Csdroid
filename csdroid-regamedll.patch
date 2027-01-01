@@ -1,0 +1,397 @@
+diff --git a/regamedll/dlls/game.cpp b/regamedll/dlls/game.cpp
+index 7f3e810..e268c04 100644
+--- a/regamedll/dlls/game.cpp
++++ b/regamedll/dlls/game.cpp
+@@ -168,6 +168,11 @@ cvar_t teamflash                         = { "mp_team_flash", "1", 0, 1.0f, null
+ cvar_t allchat                           = { "sv_allchat", "0", 0, 0.0f, nullptr };
+ cvar_t sv_autobunnyhopping               = { "sv_autobunnyhopping", "0", 0, 0.0f, nullptr };
+ cvar_t sv_enablebunnyhopping             = { "sv_enablebunnyhopping", "0", 0, 0.0f, nullptr };
++cvar_t sv_warzone_movement               = { "sv_warzone_movement", "1", 0, 0.0f, nullptr };
++cvar_t sv_warzone_slide                  = { "sv_warzone_slide", "1", 0, 0.0f, nullptr };
++cvar_t mp_keep_loadout                   = { "mp_keep_loadout", "1", FCVAR_SERVER, 0.0f, nullptr };
++cvar_t mp_recoil_scale                   = { "mp_recoil_scale", "0.55", 0, 0.0f, nullptr };
++cvar_t mp_recoil_recover                 = { "mp_recoil_recover", "1.45", 0, 0.0f, nullptr };
+ cvar_t plant_c4_anywhere                 = { "mp_plant_c4_anywhere", "0", 0, 0.0f, nullptr };
+ cvar_t give_c4_frags                     = { "mp_give_c4_frags", "3", 0, 3.0f, nullptr };
+ cvar_t deathmsg_flags                    = { "mp_deathmsg_flags", "abc", 0, 0.0f, nullptr };
+@@ -458,6 +463,11 @@ void EXT_FUNC GameDLLInit()
+ 	CVAR_REGISTER(&allchat);
+ 	CVAR_REGISTER(&sv_autobunnyhopping);
+ 	CVAR_REGISTER(&sv_enablebunnyhopping);
++	CVAR_REGISTER(&sv_warzone_movement);
++	CVAR_REGISTER(&sv_warzone_slide);
++	CVAR_REGISTER(&mp_keep_loadout);
++	CVAR_REGISTER(&mp_recoil_scale);
++	CVAR_REGISTER(&mp_recoil_recover);
+ 	CVAR_REGISTER(&plant_c4_anywhere);
+ 	CVAR_REGISTER(&give_c4_frags);
+ 
+diff --git a/regamedll/dlls/game.h b/regamedll/dlls/game.h
+index 32e6ae0..1e483a0 100644
+--- a/regamedll/dlls/game.h
++++ b/regamedll/dlls/game.h
+@@ -194,6 +194,11 @@ extern cvar_t teamflash;
+ extern cvar_t allchat;
+ extern cvar_t sv_autobunnyhopping;
+ extern cvar_t sv_enablebunnyhopping;
++extern cvar_t sv_warzone_movement;
++extern cvar_t sv_warzone_slide;
++extern cvar_t mp_keep_loadout;
++extern cvar_t mp_recoil_scale;
++extern cvar_t mp_recoil_recover;
+ extern cvar_t plant_c4_anywhere;
+ extern cvar_t give_c4_frags;
+ extern cvar_t hostages_rescued_ratio;
+diff --git a/regamedll/dlls/player.cpp b/regamedll/dlls/player.cpp
+index d34b74b..777a6d8 100644
+--- a/regamedll/dlls/player.cpp
++++ b/regamedll/dlls/player.cpp
+@@ -2232,10 +2232,80 @@ void CBasePlayer::SendFOV(int fov)
+ 	MESSAGE_END();
+ }
+ 
++// Keep the weapons, armor, grenades and kit a player had before dying.
++// Active only for TDM/DM style respawn, and only when mp_keep_loadout is on.
++struct CsdroidSavedLoadout
++{
++	bool valid;
++	int count;
++	char weapons[32][32];
++	int ammo[MAX_AMMO_SLOTS];
++	float armor;
++	ArmorType kevlar;
++	bool defuser;
++};
++
++static CsdroidSavedLoadout g_csdroidKeep[33];
++
++static bool CsdroidKeepActive()
++{
++	return mp_keep_loadout.value > 0.0f && (round_infinite.value > 0.0f || forcerespawn.value > 0.0f);
++}
++
++static void CsdroidSaveLoadout(CBasePlayer *player)
++{
++	const int idx = player->entindex();
++	if (idx < 1 || idx > 32 || !CsdroidKeepActive())
++		return;
++
++	CsdroidSavedLoadout &save = g_csdroidKeep[idx];
++	save.valid = true;
++	save.count = 0;
++	save.armor = player->pev->armorvalue;
++	save.kevlar = player->m_iKevlar;
++	save.defuser = player->m_bHasDefuser;
++	for (int i = 0; i < MAX_AMMO_SLOTS; i++)
++		save.ammo[i] = player->m_rgAmmo[i];
++
++	for (int slot = 0; slot < MAX_ITEM_TYPES; slot++)
++	{
++		for (CBasePlayerItem *item = player->m_rgpPlayerItems[slot]; item; item = item->m_pNext)
++		{
++			if (save.count >= 32 || !item->pszName())
++				continue;
++			Q_strncpy(save.weapons[save.count], item->pszName(), sizeof(save.weapons[save.count]) - 1);
++			save.weapons[save.count][sizeof(save.weapons[save.count]) - 1] = '\0';
++			save.count++;
++		}
++	}
++}
++
++static void CsdroidRestoreLoadout(CBasePlayer *player)
++{
++	const int idx = player->entindex();
++	if (idx < 1 || idx > 32 || !CsdroidKeepActive() || !g_csdroidKeep[idx].valid)
++		return;
++
++	CsdroidSavedLoadout &save = g_csdroidKeep[idx];
++	player->RemoveAllItems(FALSE);
++
++	for (int i = 0; i < save.count; i++)
++		player->GiveNamedItemEx(save.weapons[i]);
++
++	for (int i = 0; i < MAX_AMMO_SLOTS; i++)
++		player->m_rgAmmo[i] = save.ammo[i];
++
++	player->pev->armorvalue = save.armor;
++	player->m_iKevlar = save.kevlar;
++	if (save.defuser)
++		player->GiveNamedItemEx("item_thighpack");
++}
++
+ LINK_HOOK_CLASS_VOID_CHAIN(CBasePlayer, Killed, (entvars_t *pevAttacker, int iGib), pevAttacker, iGib)
+ 
+ void EXT_FUNC CBasePlayer::__API_HOOK(Killed)(entvars_t *pevAttacker, int iGib)
+ {
++	CsdroidSaveLoadout(this);
+ 	m_canSwitchObserverModes = false;
+ 
+ 	if (m_LastHitGroup == HITGROUP_HEAD)
+@@ -10697,6 +10767,8 @@ void EXT_FUNC CBasePlayer::__API_HOOK(OnSpawnEquip)(bool addDefault, bool equipG
+ 	if (NeedsDefuseKit() && (int)defuser_allocation.value == DEFUSERALLOCATION_ALL)
+ 		GiveNamedItemEx("item_thighpack");
+ #endif
++
++	CsdroidRestoreLoadout(this);
+ }
+ 
+ void CBasePlayer::HideTimer()
+diff --git a/regamedll/dlls/weapons.cpp b/regamedll/dlls/weapons.cpp
+index 6663e2e..748241b 100644
+--- a/regamedll/dlls/weapons.cpp
++++ b/regamedll/dlls/weapons.cpp
+@@ -742,6 +742,15 @@ void EXT_FUNC CBasePlayerWeapon::__API_HOOK(KickBack)(float up_base, float later
+ 		flKickLateral += m_iShotsFired * lateral_modifier;
+ 	}
+ 
++	{
++		static cvar_t *s_scale = nullptr;
++		if (!s_scale)
++			s_scale = CVAR_GET_POINTER("mp_recoil_scale");
++		const float scale = s_scale ? s_scale->value : 0.55f;
++		flKickUp *= scale;
++		flKickLateral *= scale;
++	}
++
+ 	if (up_max == 0.0f) // boundaryless vertical kick
+ 	{
+ 		m_pPlayer->pev->punchangle.x -= flKickUp;
+diff --git a/regamedll/pm_shared/pm_shared.cpp b/regamedll/pm_shared/pm_shared.cpp
+index b524513..e0abfa5 100644
+--- a/regamedll/pm_shared/pm_shared.cpp
++++ b/regamedll/pm_shared/pm_shared.cpp
+@@ -10,6 +10,109 @@ char pm_grgszTextureName[MAX_TEXTURES][MAX_TEXTURENAME_LENGHT];
+ char pm_grgchTextureType[MAX_TEXTURES];
+ 
+ playermove_t *pmove = nullptr;
++
++// ---- Warzone movement (sprint) and tactical slide. Client and server share
++// the same rules so prediction stays in sync. Client side is active only on a
++// local server (host_serverstate), so remote servers keep stock movement.
++#ifdef CLIENT_DLL
++extern int CL_WarzoneMove( void );
++extern int CL_WarzoneSlide( void );
++#define PM_WZ_MOVE_ON()  ( CL_WarzoneMove() != 0 )
++#define PM_WZ_SLIDE_ON() ( CL_WarzoneSlide() != 0 )
++#else
++#define PM_WZ_MOVE_ON()  ( sv_warzone_movement.value > 0.0f )
++#define PM_WZ_SLIDE_ON() ( sv_warzone_slide.value > 0.0f )
++#endif
++
++#define PM_WZ_SPRINT_MULT     1.25f
++#define PM_WZ_SLIDE_MS        800.0f
++#define PM_WZ_SLIDE_MINSPEED  250.0f
++#define PM_WZ_SLIDE_MAXSPEED  460.0f
++#define PM_WZ_SLIDE_BOOST     1.12f
++#define PM_WZ_SLIDE_FRICTION  0.18f
++
++static qboolean PM_WzSliding( void )
++{
++	return pmove->fuser1 > 0.0f;
++}
++
++static qboolean PM_WzSprint( void )
++{
++	if( !PM_WZ_MOVE_ON() || pmove->dead || pmove->waterlevel >= 2 )
++		return FALSE;
++
++	if( PM_WzSliding() )
++		return FALSE;
++
++	// forward run only, not while crouched or backpedalling
++	if( !( pmove->cmd.buttons & IN_FORWARD ) || ( pmove->cmd.buttons & ( IN_DUCK | IN_BACK )))
++		return FALSE;
++
++	if( pmove->cmd.forwardmove <= 0.0f )
++		return FALSE;
++
++	return TRUE;
++}
++
++static void PM_WzSlideStart( qboolean pressed )
++{
++	float spd, target, scale;
++
++	if( !pressed || !PM_WZ_MOVE_ON() || !PM_WZ_SLIDE_ON() )
++		return;
++
++	if( PM_WzSliding() || pmove->dead || pmove->onground == -1 || pmove->waterlevel >= 2 )
++		return;
++
++	if( pmove->flags & FL_ONTRAIN )
++		return;
++
++	// the slide comes out of a sprint: forward input and enough ground speed
++	if( !( pmove->cmd.buttons & IN_FORWARD ) || pmove->cmd.forwardmove <= 0.0f )
++		return;
++
++	spd = sqrt( pmove->velocity[0] * pmove->velocity[0] + pmove->velocity[1] * pmove->velocity[1] );
++
++	if( spd < PM_WZ_SLIDE_MINSPEED )
++		return;
++
++	target = spd * PM_WZ_SLIDE_BOOST;
++	if( target > PM_WZ_SLIDE_MAXSPEED ) target = PM_WZ_SLIDE_MAXSPEED;
++	if( target < spd ) target = spd;
++	scale = target / spd;
++
++	pmove->velocity[0] *= scale;
++	pmove->velocity[1] *= scale;
++	pmove->fuser1 = PM_WZ_SLIDE_MS;
++	pmove->bInDuck = TRUE;
++}
++
++static qboolean PM_WzSlideKeep( void )
++{
++	float spd;
++
++	if( !PM_WzSliding() )
++		return FALSE;
++
++	// end the slide on jump, crouch release, leaving the ground or in water
++	if( pmove->dead || pmove->onground == -1 || pmove->waterlevel >= 2 ||
++		!( pmove->cmd.buttons & IN_DUCK ) || ( pmove->cmd.buttons & IN_JUMP ))
++	{
++		pmove->fuser1 = 0.0f;
++		return FALSE;
++	}
++
++	spd = sqrt( pmove->velocity[0] * pmove->velocity[0] + pmove->velocity[1] * pmove->velocity[1] );
++
++	if( spd < 90.0f )
++	{
++		pmove->fuser1 = 0.0f;
++		return FALSE;
++	}
++
++	return TRUE;
++}
++
+ BOOL g_onladder = FALSE;
+ 
+ #ifdef REGAMEDLL_API
+@@ -1090,6 +1193,19 @@ void PM_WalkMove()
+ 		smove *= pmove->fuser3;
+ 		maxspeed *= 2.0f; // increase speed cap to x2 when running
+ 	}
++
++	if (PM_WzSliding())
++	{
++		fmove = 0.0f;
++		smove = 0.0f;
++		maxspeed = pmove->maxspeed;
++	}
++	else if (PM_WzSprint())
++	{
++		fmove *= PM_WZ_SPRINT_MULT;
++		smove *= PM_WZ_SPRINT_MULT;
++		maxspeed *= PM_WZ_SPRINT_MULT;
++	}
+ #endif
+ 
+ 	// Zero out z components of movement vectors
+@@ -1298,6 +1414,9 @@ void PM_Friction()
+ 		// player friction?
+ 		friction *= pmove->friction;
+ 
++		if( PM_WzSliding() )
++			friction *= PM_WZ_SLIDE_FRICTION;
++
+ 		// Bleed off some speed, but if we have less than the bleed
+ 		// threshhold, bleed the theshold amount.
+ 		control = (speed < pmove->movevars->stopspeed) ? pmove->movevars->stopspeed : speed;
+@@ -1499,6 +1618,13 @@ void PM_AirMove_internal()
+ 	fmove = pmove->cmd.forwardmove;
+ 	smove = pmove->cmd.sidemove;
+ 
++	qboolean wzSprint = PM_WzSprint();
++	if( wzSprint )
++	{
++		fmove *= PM_WZ_SPRINT_MULT;
++		smove *= PM_WZ_SPRINT_MULT;
++	}
++
+ 	// Zero out z components of movement vectors
+ 	pmove->forward[2] = 0;
+ 	pmove->right[2] = 0;
+@@ -1521,10 +1647,14 @@ void PM_AirMove_internal()
+ 	wishspeed = VectorNormalize(wishdir);
+ 
+ 	// Clamp to server defined max speed
+-	if (wishspeed > pmove->maxspeed)
++	float maxspeed = pmove->maxspeed;
++	if( wzSprint )
++		maxspeed *= PM_WZ_SPRINT_MULT;
++
++	if (wishspeed > maxspeed)
+ 	{
+-		VectorScale(wishvel, pmove->maxspeed/wishspeed, wishvel);
+-		wishspeed = pmove->maxspeed;
++		VectorScale(wishvel, maxspeed/wishspeed, wishvel);
++		wishspeed = maxspeed;
+ 	}
+ 
+ 	PM_AirAccelerate(wishdir, wishspeed, pmove->movevars->airaccelerate);
+@@ -2818,6 +2948,18 @@ void EXT_FUNC __API_HOOK(PM_Jump)()
+ 	}
+ 
+ 	pmove->fuser2 = 1315.789429;
++#ifdef REGAMEDLL_ADD
++	if( sv_autobunnyhopping.value > 0.0 )
++	{
++		pmove->fuser2 = 0;
++		const float spd = sqrt( pmove->velocity[0] * pmove->velocity[0] + pmove->velocity[1] * pmove->velocity[1] );
++		if( spd > 100.0f && spd < pmove->maxspeed * 2.0f )
++		{
++			pmove->velocity[0] *= 1.08f;
++			pmove->velocity[1] *= 1.08f;
++		}
++	}
++#endif
+ 
+ 	// Decay it for simulation
+ 	PM_FixupGravityVelocity();
+@@ -3007,7 +3149,13 @@ void PM_DropPunchAngle(vec_t *punchangle)
+ 	real_t len;
+ 
+ 	len = VectorNormalize(punchangle);
+-	len -= (10.0 + len * 0.5) * pmove->frametime;
++	{
++		float recover = 1.45f;
++		cvar_t *cv = CVAR_GET_POINTER("mp_recoil_recover");
++		if (cv && cv->value >= 0.5f && cv->value <= 3.0f)
++			recover = cv->value;
++		len -= (10.0 + len * 0.5) * recover * pmove->frametime;
++	}
+ #ifdef PLAY_GAMEDLL
+ 	len = Q_max(len, 0.0);
+ #else
+@@ -3128,6 +3276,16 @@ void PM_ReduceTimers()
+ 		}
+ 	}
+ 
++	if (pmove->fuser1 > 0.0)
++	{
++		pmove->fuser1 -= pmove->cmd.msec;
++
++		if (pmove->fuser1 < 0.0)
++		{
++			pmove->fuser1 = 0;
++		}
++	}
++
+ #ifdef REGAMEDLL_ADD
+ 	if (pmove->fuser4 > 0.0)
+ 	{
+@@ -3221,7 +3379,11 @@ void PM_PlayerMove(qboolean server)
+ 		}
+ 	}
+ 
++	qboolean wzDuckPressed = (pmove->cmd.buttons & IN_DUCK) && !(pmove->oldbuttons & IN_DUCK);
++	PM_WzSlideStart( wzDuckPressed );
++
+ 	PM_Duck();
++	PM_WzSlideKeep();
+ 	PM_UpdateStepSound();
+ 
+ 	// Don't run ladder code if dead or on a train
