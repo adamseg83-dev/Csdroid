@@ -225,7 +225,7 @@ void ScanModels( void )
 					if( !known && numDirs < MAX_DIRS )
 						strlcpy( dirs[numDirs++], path, sizeof( dirs[0] ));
 				}
-				else if( len > 4 && !stricmp( path + len - 4, ".mdl" ) && g_numFiles < MAX_MODELS && !HasFile( path ))
+				else if( len > 4 && len < 64 && !stricmp( path + len - 4, ".mdl" ) && g_numFiles < MAX_MODELS && !HasFile( path ))
 				{
 					strlcpy( g_files[g_numFiles++].path, path, sizeof( g_files[0].path ));
 				}

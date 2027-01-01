@@ -15,6 +15,7 @@
 #include "csdroid.h"
 #include "environment.h"
 #include "eventscripts.h"
+#include "strl.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -95,6 +96,8 @@ static void ApplyMode( int mode )
 		SetIfPresent( "mp_randomspawn", "1" );
 		SetIfPresent( "mp_buy_anywhere", "1" );
 		SetIfPresent( "mp_freezetime", "0" );
+		SetIfPresent( "mp_buytime", "-1" );
+		SetIfPresent( "mp_startmoney", "16000" );
 	}
 }
 
@@ -291,8 +294,10 @@ static void RespawnThink( int health )
 
 	g_buyAt = 0.0f;
 
-	// Server-side restore handles ReGameDLL. This client rebuy is the fallback
-	// for other mods that strip weapons on respawn. It only sends buy commands.
+	// Only rebuy on a local server. Remote servers and other mods keep their own buy rules.
+	if( CVAR_GET_FLOAT( "host_serverstate" ) == 0.0f )
+		return;
+
 	const bool tdm = CVAR_GET_FLOAT( "mp_round_infinite" ) > 0.0f
 		|| CVAR_GET_FLOAT( "mp_forcerespawn" ) > 0.0f
 		|| ( cv_mode && cv_mode->value > 0.0f );
@@ -402,6 +407,17 @@ static void WeatherThink( void )
 void Csdroid_Frame( float flTime )
 {
 	(void)flTime;
+
+	// game.cfg resets ReGameDLL mode cvars on every map. Reapply the chosen local mode.
+	static char lastMap[64];
+	const char *map = gEngfuncs.pfnGetLevelName();
+	if( map && strcmp( lastMap, map ) )
+	{
+		strlcpy( lastMap, map, sizeof( lastMap ) );
+		if( cv_mode && cv_mode->value > 0.0f && CVAR_GET_FLOAT( "host_serverstate" ) != 0.0f )
+			ApplyMode( (int)cv_mode->value );
+	}
+
 	if( !g_iUser1 )
 		RespawnThink( gHUD.m_Health.m_iHealth );
 	WeatherThink();
