@@ -357,12 +357,9 @@ static void WeatherThink( void )
 		return;
 	}
 
-	const int type = WeatherTypeNow();
+	int type = WeatherTypeNow();
 	if( type <= 0 )
-	{
-		g_dropCount = 0;
-		return;
-	}
+		type = 1;
 
 	int want = cv_weather_density ? (int)cv_weather_density->value : 40;
 	if( want < 0 ) want = 0;
@@ -430,10 +427,27 @@ void Csdroid_Frame( float flTime )
 	if( map && strcmp( lastMap, map ) )
 	{
 		strlcpy( lastMap, map, sizeof( lastMap ) );
+		gEngfuncs.pfnClientCmd( "touch_addbutton csdroid_settings touch/gfx/settings csdroid_settings 0.90 0.02 0.99 0.12 255 255 255 180 0\n" );
 		CustomWeapons_Reload();
 		if( cv_mode && cv_mode->value > 0.0f && CVAR_GET_FLOAT( "host_serverstate" ) != 0.0f )
 			ApplyMode( (int)cv_mode->value );
 	}
+
+	{
+		static float lastRecoil = -1.0f;
+		float recoil = CVAR_GET_FLOAT( "cl_recoil_scale" );
+		if( recoil != lastRecoil )
+		{
+			char cmd[64];
+			lastRecoil = recoil;
+			snprintf( cmd, sizeof( cmd ), "mp_recoil_scale %.2f\n", recoil );
+			gEngfuncs.pfnClientCmd( cmd );
+		}
+	}
+
+	if( CVAR_GET_FLOAT( "r_postfx" ) != 0.0f && CVAR_GET_FLOAT( "r_bloom" ) == 0.0f
+		&& CVAR_GET_FLOAT( "r_motionblur" ) == 0.0f && CVAR_GET_FLOAT( "r_fisheye" ) == 0.0f )
+		gEngfuncs.Cvar_SetValue( "r_bloom", 0.35f );
 
 	if( !g_iUser1 )
 		RespawnThink( gHUD.m_Health.m_iHealth );

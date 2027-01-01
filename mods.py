@@ -114,7 +114,7 @@ static const char *g_saveCvars[] = {
 	"cl_keep_loadout", "csdroid_mode",
 	"cl_tracer", "cl_tracer_width", "cl_tracer_life", "cl_tracer_alpha",
 	"cl_weather_fx", "cl_weather_type", "cl_weather_density", "cl_weather_speed", "cl_weather_wind", "cl_weather_cycle",
-	"cl_recoil_scale", "cl_recoil_recover",
+	"cl_recoil_scale", "mp_recoil_scale", "cl_recoil_recover",
 	"r_postfx", "r_bloom", "r_motionblur", "r_tonemap", "r_exposure", "r_contrast", "r_saturation", "r_fisheye",
 	"hud_modern", "hud_scale", "hud_cs2",
 	"cl_player_skins",
@@ -171,6 +171,8 @@ public:
 		SaveGameSettings();
 		Hide();
 	}
+	void Show() override;
+	void Hide() override;
 	void Draw() override;
 	void _Init() override;
 	void ShowTab( int tab );
@@ -241,10 +243,27 @@ static void AddRowSlider( CMenuCsdroidSettings *menu, int page, CMenuSlider &sl,
 	menu->sliderCount++;
 }
 
+void CMenuCsdroidSettings::Show()
+{
+	EngFuncs::CvarRegister( "ui_csdroid_live", "0", 0 );
+	if( EngFuncs::ClientInGame() )
+	{
+		EngFuncs::CvarSetValue( "ui_renderworld", 1 );
+		EngFuncs::CvarSetValue( "ui_csdroid_live", 1 );
+	}
+	CMenuFramework::Show();
+}
+
+void CMenuCsdroidSettings::Hide()
+{
+	EngFuncs::CvarSetValue( "ui_csdroid_live", 0 );
+	CMenuFramework::Hide();
+}
+
 void CMenuCsdroidSettings::Draw()
 {
 	if( EngFuncs::ClientInGame() )
-		EngFuncs::FillRGBA( 0, 0, ScreenWidth, ScreenHeight, 0, 0, 0, 150 );
+		EngFuncs::FillRGBA( 0, 0, ScreenWidth, ScreenHeight, 0, 0, 0, 120 );
 	else
 	{
 		EngFuncs::FillRGBA( 760, 90, 220, 160, 0, 0, 0, 180 );
@@ -283,7 +302,7 @@ void CMenuCsdroidSettings::_Init()
 	done.onReleased = VoidCb( &CMenuCsdroidSettings::SaveAndClose );
 	AddItem( done );
 
-	buildTag.szName = "Csdroid build phone-fix-1";
+	buildTag.szName = "Csdroid build phone-fix-2";
 	buildTag.SetRect( 20, 700, 420, 36 );
 	buildTag.iFlags |= QMF_INACTIVE;
 	AddItem( buildTag );
@@ -646,4 +665,11 @@ if 'strstr( sz, "custom_model" )' not in join_text:
     join_text = join_text.replace('if( idx >= TOTAL_CLASSES )\n\t\t\t\tshowModel = false;',
         'if( idx >= TOTAL_CLASSES )\n\t\t\t{\n\t\t\t\tif( strstr( sz, "custom_model" ) )\n\t\t\t\t{\n\t\t\t\t\tcommand = sz;\n\t\t\t\t\tloctext = sz;\n\t\t\t\t}\n\t\t\t\telse\n\t\t\t\t\tshowModel = false;\n\t\t\t}')
 join_path.write_text(join_text)
+
+patch('3rdparty/mainui_cpp/controls/BackgroundBitmap.cpp', r'void CMenuBackgroundBitmap::Draw\(\)\n\{\n',
+      '\tif( EngFuncs::GetCvarFloat( "ui_csdroid_live" ) )\n\t\treturn;\n\n')
+patch('3rdparty/mainui_cpp/menus/Main.cpp', r'#include "MovieBanner.h"\n',
+      'void UI_CsdroidSettings_Menu( void );\n')
+patch('3rdparty/mainui_cpp/menus/Main.cpp', r'\tAddItem\( configuration \);\n',
+      '\tAddItem( configuration );\n\n\tstatic CMenuPicButton csdroidSettings;\n\tcsdroidSettings.SetNameAndStatus( "Csdroid settings", "FOV, crosshair, minimap and effects." );\n\tcsdroidSettings.SetPicture( PC_CUSTOMIZE );\n\tcsdroidSettings.iFlags |= QMF_NOTIFY;\n\tcsdroidSettings.onReleased = UI_CsdroidSettings_Menu;\n\tAddItem( csdroidSettings );\n')
 
