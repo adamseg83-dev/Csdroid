@@ -1,0 +1,883 @@
+diff --git a/engine/client/cl_main.c b/engine/client/cl_main.c
+index 44e6060..6e3c417 100644
+--- a/engine/client/cl_main.c
++++ b/engine/client/cl_main.c
+@@ -341,6 +341,7 @@ static void CL_CheckClientState( void )
+ 		CL_UpdateLogo();
+ 
+ 		SCR_MakeLevelShot();		// make levelshot if needs
++		SCR_LoadingStage( "Spawning", clgame.mapname, 98.0f );
+ 		Cvar_SetValue( "scr_loading", 0.0f );	// reset progress bar
+ 		Netchan_ReportFlow( &cls.netchan );
+ 
+@@ -1460,6 +1461,7 @@ static void CL_CheckForResend( void )
+ 	{
+ 		cls.signon = 0;
+ 		cls.state = ca_connecting;
++		SCR_LoadingStage( "Connecting", "localhost", 50.0f );
+ 		Q_strncpy( cls.servername, "localhost", sizeof( cls.servername ));
+ 		NET_NetadrSetType( &cls.serveradr, NA_LOOPBACK );
+ 		cls.net_protocol = PROTO_CURRENT;
+@@ -3778,6 +3780,8 @@ qboolean CL_PrecacheResources( void )
+ 	if( CL_ShouldRescanFilesystem( ))
+ 		FS_Rescan_f();
+ 
++	SCR_LoadingStage( "Loading map geometry", clgame.mapname, 52.0f );
++
+ 	// NOTE: world need to be loaded as first model
+ 	for( pRes = cl.resourcesonhand.pNext; pRes && pRes != &cl.resourcesonhand; pRes = pRes->pNext )
+ 	{
+@@ -3794,6 +3798,7 @@ qboolean CL_PrecacheResources( void )
+ 
+ 		SetBits( pRes->ucFlags, RES_PRECACHED );
+ 		cl.nummodels = 1;
++		SCR_LoadingStage( "Loading textures", pRes->szFileName, 58.0f );
+ 		break;
+ 	}
+ 
+@@ -3822,9 +3827,19 @@ qboolean CL_PrecacheResources( void )
+ 		}
+ 	}
+ 
++	int load_total = 0, load_done = 0;
++
+ 	if( cls.state != ca_active )
+ 		S_BeginRegistration();
+ 
++	for( pRes = cl.resourcesonhand.pNext; pRes && pRes != &cl.resourcesonhand; pRes = pRes->pNext )
++	{
++		if( !FBitSet( pRes->ucFlags, RES_PRECACHED ))
++			load_total++;
++	}
++	if( load_total < 1 )
++		load_total = 1;
++
+ 	// precache all the remaining resources where order is doesn't matter
+ 	for( pRes = cl.resourcesonhand.pNext; pRes && pRes != &cl.resourcesonhand; pRes = pRes->pNext )
+ 	{
+@@ -3916,6 +3931,15 @@ qboolean CL_PrecacheResources( void )
+ 		}
+ 
+ 		SetBits( pRes->ucFlags, RES_PRECACHED );
++		load_done++;
++		{
++			const char *stage = "Loading player data";
++			if( pRes->type == t_model )
++				stage = "Loading models";
++			else if( pRes->type == t_sound )
++				stage = "Loading sounds";
++			SCR_LoadingStage( stage, pRes->szFileName, 58.0f + 32.0f * (float)load_done / (float)load_total );
++		}
+ 	}
+ 
+ 	// make sure modelcount is in-range
+diff --git a/engine/client/cl_scrn.c b/engine/client/cl_scrn.c
+index e03ab78..4bf5af6 100644
+--- a/engine/client/cl_scrn.c
++++ b/engine/client/cl_scrn.c
+@@ -19,6 +19,7 @@ GNU General Public License for more details.
+ #include "qfont.h"
+ #include "input.h"
+ #include "library.h"
++#include "platform/platform.h"
+ 
+ CVAR_DEFINE_AUTO( scr_centertime, "2.5", 0, "centerprint hold time" );
+ CVAR_DEFINE_AUTO( scr_loading, "0", 0, "loading bar progress" );
+@@ -35,6 +36,17 @@ static CVAR_DEFINE_AUTO( cl_showpos, "0", FCVAR_ARCHIVE, "show local player posi
+ static CVAR_DEFINE_AUTO( cl_showents, "0", FCVAR_ARCHIVE | FCVAR_CHEAT, "show entities information (largely undone)" );
+ static CVAR_DEFINE_AUTO( cl_showcmd, "0", 0, "visualize usercmd button presses" );
+ 
++CVAR_DEFINE_AUTO( cl_loadingscreen, "1", FCVAR_ARCHIVE, "draw the Csdroid loading screen" );
++CVAR_DEFINE_AUTO( cl_loading_stage, "1", FCVAR_ARCHIVE, "show the current loading stage" );
++CVAR_DEFINE_AUTO( cl_loading_file, "1", FCVAR_ARCHIVE, "show the file being loaded" );
++CVAR_DEFINE_AUTO( cl_loading_eta, "1", FCVAR_ARCHIVE, "show estimated time remaining" );
++CVAR_DEFINE_AUTO( cl_loading_console, "0", FCVAR_ARCHIVE, "show the console during loading" );
++CVAR_DEFINE_AUTO( cl_loading_bar_r, "220", FCVAR_ARCHIVE, "loading bar red" );
++CVAR_DEFINE_AUTO( cl_loading_bar_g, "160", FCVAR_ARCHIVE, "loading bar green" );
++CVAR_DEFINE_AUTO( cl_loading_bar_b, "40", FCVAR_ARCHIVE, "loading bar blue" );
++CVAR_DEFINE_AUTO( cl_loading_bg, "1", FCVAR_ARCHIVE, "loading background: 0 dark, 1 map preview, 2 dim preview" );
++CVAR_DEFINE_AUTO( cl_fastload, "1", FCVAR_ARCHIVE, "faster local map loads: defer sounds, buffer the log, skip local consistency" );
++
+ typedef struct
+ {
+ 	int	x1, y1, x2, y2;
+@@ -466,6 +478,282 @@ void SCR_MakeScreenShot( void )
+ 	cls.shotname[0] = '\0';
+ }
+ 
++
++static struct
++{
++	qboolean	active;
++	qboolean	pumping;
++	char		map[64];
++	char		stage[64];
++	char		file[96];
++	float		progress;
++	double		start;
++	double		last_pump;
++	float		cached;
++	int		preview;
++	int		server_steps;
++} scr_load;
++
++static void SCR_LoadingCopy( char *dst, size_t size, const char *src )
++{
++	if( !src )
++		src = "";
++	Q_strncpy( dst, src, size );
++}
++
++static float SCR_LoadingCachedTime( const char *map )
++{
++	fs_offset_t size = 0;
++	byte *data = FS_LoadFile( "csdroid_loadtime.txt", &size, true );
++	float found = 0.0f;
++
++	if( !data )
++		return 0.0f;
++
++	char *text = (char *)data;
++	char *line = text;
++	while( line && *line )
++	{
++		char *next = Q_strchr( line, '\n' );
++		if( next )
++			*next = '\0';
++		char name[64];
++		float seconds = 0.0f;
++		if( sscanf( line, "%63s %f", name, &seconds ) == 2 && !Q_stricmp( name, map ))
++			found = seconds;
++		line = next ? next + 1 : NULL;
++	}
++	Mem_Free( data );
++	return found;
++}
++
++static void SCR_LoadingSaveTime( const char *map, float seconds )
++{
++	char out[2048];
++	int len = 0;
++	fs_offset_t size = 0;
++	byte *data = FS_LoadFile( "csdroid_loadtime.txt", &size, true );
++	qboolean replaced = false;
++
++	if( data )
++	{
++		char *line = (char *)data;
++		while( line && *line && len < (int)sizeof( out ) - 80 )
++		{
++			char *next = Q_strchr( line, '\n' );
++			if( next )
++				*next = '\0';
++			char name[64];
++			float old = 0.0f;
++			if( sscanf( line, "%63s %f", name, &old ) == 2 )
++			{
++				if( !Q_stricmp( name, map ))
++				{
++					len += Q_snprintf( out + len, sizeof( out ) - len, "%s %.2f\n", map, seconds );
++					replaced = true;
++				}
++				else len += Q_snprintf( out + len, sizeof( out ) - len, "%s %.2f\n", name, old );
++			}
++			line = next ? next + 1 : NULL;
++		}
++		Mem_Free( data );
++	}
++	if( !replaced && len < (int)sizeof( out ) - 80 )
++		len += Q_snprintf( out + len, sizeof( out ) - len, "%s %.2f\n", map, seconds );
++	COM_SaveFile( "csdroid_loadtime.txt", out, len );
++}
++
++static qboolean SCR_LoadingFileExists( const char *path )
++{
++	file_t *f = FS_Open( path, "rb", false );
++	if( !f )
++		return false;
++	FS_Close( f );
++	return true;
++}
++
++static void SCR_LoadingFindPreview( void )
++{
++	char path[128];
++	const char *map = scr_load.map;
++	scr_load.preview = 0;
++	if( !map[0] || cl_loading_bg.value < 1.0f )
++		return;
++
++	Q_snprintf( path, sizeof( path ), "overviews/%s.bmp", map );
++	if( !SCR_LoadingFileExists( path ))
++	{
++		Q_snprintf( path, sizeof( path ), "overviews/%s.tga", map );
++		if( !SCR_LoadingFileExists( path ))
++		{
++			Q_snprintf( path, sizeof( path ), "maps/%s.tga", map );
++			if( !SCR_LoadingFileExists( path ))
++			{
++				Q_snprintf( path, sizeof( path ), "gfx/loading/%s.tga", map );
++				if( !SCR_LoadingFileExists( path ))
++					return;
++			}
++		}
++	}
++	scr_load.preview = ref.dllFuncs.GL_LoadTexture( path, NULL, 0, TF_IMAGE );
++}
++
++void SCR_LoadingBegin( const char *mapname )
++{
++	const char *name = mapname && mapname[0] ? mapname : GameState->levelName;
++	const char *slash;
++
++	if( cl_loadingscreen.value == 0.0f )
++		return;
++
++	if( !scr_load.active )
++	{
++		scr_load.start = Platform_DoubleTime();
++		scr_load.progress = 0.0f;
++		scr_load.server_steps = 0;
++		scr_load.last_pump = 0.0;
++	}
++	scr_load.active = true;
++	SCR_LoadingCopy( scr_load.map, sizeof( scr_load.map ), name ? name : "" );
++	slash = Q_strrchr( scr_load.map, '/' );
++	if( slash )
++		memmove( scr_load.map, slash + 1, Q_strlen( slash + 1 ) + 1 );
++	COM_StripExtension( scr_load.map );
++	scr_load.cached = SCR_LoadingCachedTime( scr_load.map );
++	SCR_LoadingCopy( scr_load.stage, sizeof( scr_load.stage ), "Starting" );
++	scr_load.file[0] = '\0';
++	SCR_LoadingFindPreview();
++	Cvar_SetValue( "scr_loading", scr_load.progress );
++	SCR_LoadingPump();
++}
++
++void SCR_LoadingStage( const char *stage, const char *file, float progress )
++{
++	if( !scr_load.active || cl_loadingscreen.value == 0.0f )
++		return;
++	if( stage && stage[0] )
++		SCR_LoadingCopy( scr_load.stage, sizeof( scr_load.stage ), stage );
++	if( file )
++		SCR_LoadingCopy( scr_load.file, sizeof( scr_load.file ), file );
++	if( progress > scr_load.progress )
++		scr_load.progress = progress > 100.0f ? 100.0f : progress;
++	Cvar_SetValue( "scr_loading", scr_load.progress );
++	SCR_LoadingPump();
++}
++
++qboolean SCR_LoadingActive( void )
++{
++	return scr_load.active && cl_loadingscreen.value != 0.0f;
++}
++
++qboolean SCR_LoadingHidesConsole( void )
++{
++	return SCR_LoadingActive() && cl_loading_console.value == 0.0f;
++}
++
++void SCR_LoadingPump( void )
++{
++	double now;
++
++	if( !SCR_LoadingActive() || scr_load.pumping )
++		return;
++	now = Platform_DoubleTime();
++	if( scr_load.last_pump != 0.0 && now - scr_load.last_pump < 0.05 )
++		return;
++	scr_load.last_pump = now;
++	scr_load.pumping = true;
++	SCR_UpdateScreen();
++	scr_load.pumping = false;
++}
++
++void SCR_LoadingEnd( void )
++{
++	if( scr_load.active && scr_load.map[0] && scr_load.start > 0.0 )
++	{
++		float elapsed = (float)( Platform_DoubleTime() - scr_load.start );
++		if( elapsed > 0.2f && elapsed < 600.0f )
++			SCR_LoadingSaveTime( scr_load.map, elapsed );
++	}
++	scr_load.active = false;
++	scr_load.preview = 0;
++	scr_load.progress = 0.0f;
++	Sys_FlushBufferedLog();
++}
++
++static void SCR_DrawLoadingScreen( void )
++{
++	int w = refState.width;
++	int h = refState.height;
++	int bar_w = w * 3 / 5;
++	int bar_h = Q_max( 10, h / 40 );
++	int bar_x = ( w - bar_w ) / 2;
++	int bar_y = h * 3 / 4;
++	int fill;
++	rgba_t white = { 235, 235, 235, 255 };
++	rgba_t dim = { 190, 190, 190, 255 };
++	char line[160];
++	double elapsed = Platform_DoubleTime() - scr_load.start;
++	float eta = -1.0f;
++
++	if( cl_loading_bg.value >= 1.0f && scr_load.preview )
++	{
++		ref.dllFuncs.GL_SetRenderMode( kRenderNormal );
++		ref.dllFuncs.R_DrawStretchPic( 0, 0, w, h, 0, 0, 1, 1, scr_load.preview );
++		if( cl_loading_bg.value >= 2.0f )
++			ref.dllFuncs.FillRGBA( kRenderTransColor, 0, 0, w, h, 0, 0, 0, 140 );
++		else
++			ref.dllFuncs.FillRGBA( kRenderTransColor, 0, 0, w, h, 0, 0, 0, 90 );
++	}
++	else
++	{
++		ref.dllFuncs.FillRGBA( kRenderNormal, 0, 0, w, h, 12, 14, 18, 255 );
++	}
++
++	if( scr_load.map[0] )
++	{
++		Q_snprintf( line, sizeof( line ), "%s", scr_load.map );
++		Con_DrawString( bar_x, bar_y - bar_h * 6, line, white );
++	}
++	if( cl_loading_stage.value != 0.0f && scr_load.stage[0] )
++		Con_DrawString( bar_x, bar_y - bar_h * 4, scr_load.stage, white );
++	if( cl_loading_file.value != 0.0f && scr_load.file[0] )
++		Con_DrawString( bar_x, bar_y - bar_h * 2, scr_load.file, dim );
++
++	ref.dllFuncs.FillRGBA( kRenderNormal, bar_x, bar_y, bar_w, bar_h, 30, 30, 30, 255 );
++	fill = (int)( bar_w * scr_load.progress / 100.0f );
++	if( fill > 0 )
++	{
++		ref.dllFuncs.FillRGBA( kRenderNormal, bar_x, bar_y, fill, bar_h,
++			(byte)bound( 0, (int)cl_loading_bar_r.value, 255 ),
++			(byte)bound( 0, (int)cl_loading_bar_g.value, 255 ),
++			(byte)bound( 0, (int)cl_loading_bar_b.value, 255 ), 255 );
++	}
++
++	Q_snprintf( line, sizeof( line ), "%d%%", (int)( scr_load.progress + 0.5f ));
++	Con_DrawString( bar_x, bar_y + bar_h + 8, line, white );
++
++	if( cl_loading_eta.value != 0.0f )
++	{
++		if( scr_load.progress >= 3.0f )
++			eta = (float)( elapsed * ( 100.0 - scr_load.progress ) / scr_load.progress );
++		if( scr_load.cached > 1.0f )
++		{
++			float cached_left = scr_load.cached - (float)elapsed;
++			if( cached_left < 0.0f )
++				cached_left = 0.0f;
++			if( eta < 0.0f )
++				eta = cached_left;
++			else
++				eta = eta * 0.65f + cached_left * 0.35f;
++		}
++		if( eta >= 0.0f )
++		{
++			Q_snprintf( line, sizeof( line ), "About %d s left", (int)( eta + 0.5f ));
++			Con_DrawString( bar_x + bar_w / 2, bar_y + bar_h + 8, line, dim );
++		}
++	}
++}
++
+ /*
+ ================
+ SCR_DrawPlaque
+@@ -496,6 +784,9 @@ void SCR_BeginLoadingPlaque( qboolean is_background )
+ 	S_StopAllSounds( true );
+ 	cl.audio_prepped = false;			// don't play ambients
+ 
++	if( !is_background )
++		SCR_LoadingBegin( GameState->levelName );
++
+ 	if( cls.key_dest == key_menu && !cls.changedemo && !is_background )
+ 	{
+ 		UI_SetActiveMenu( false );
+@@ -528,6 +819,8 @@ SCR_EndLoadingPlaque
+ */
+ void SCR_EndLoadingPlaque( void )
+ {
++	SCR_LoadingStage( "Spawning", NULL, 100.0f );
++	SCR_LoadingEnd();
+ 	cls.disable_screen = 0.0f;
+ 	Con_ClearNotify();
+ //	SNDDMA_UnlockSound();
+@@ -675,7 +968,12 @@ void SCR_UpdateScreen( void )
+ 
+ 	if( !V_PreRender( )) return;
+ 
+-	switch( cls.state )
++	if( SCR_LoadingActive() && cls.state != ca_active )
++	{
++		SCR_DrawLoadingScreen();
++		screen_redraw = true;
++	}
++	else switch( cls.state )
+ 	{
+ 	case ca_disconnected:
+ 		Con_RunConsole ();
+@@ -922,6 +1220,16 @@ void SCR_Init( void )
+ 	Cvar_RegisterVariable( &cl_allow_levelshots );
+ 	Cvar_RegisterVariable( &scr_loading );
+ 	Cvar_RegisterVariable( &scr_download );
++	Cvar_RegisterVariable( &cl_loadingscreen );
++	Cvar_RegisterVariable( &cl_loading_stage );
++	Cvar_RegisterVariable( &cl_loading_file );
++	Cvar_RegisterVariable( &cl_loading_eta );
++	Cvar_RegisterVariable( &cl_loading_console );
++	Cvar_RegisterVariable( &cl_loading_bar_r );
++	Cvar_RegisterVariable( &cl_loading_bar_g );
++	Cvar_RegisterVariable( &cl_loading_bar_b );
++	Cvar_RegisterVariable( &cl_loading_bg );
++	Cvar_RegisterVariable( &cl_fastload );
+ 	Cvar_RegisterVariable( &cl_testlights );
+ 	Cvar_RegisterVariable( &cl_envshot_size );
+ 	Cvar_RegisterVariable( &v_dark );
+diff --git a/engine/client/console.c b/engine/client/console.c
+index 09cd876..56eff23 100644
+--- a/engine/client/console.c
++++ b/engine/client/console.c
+@@ -2456,6 +2456,9 @@ void Con_DrawConsole( void )
+ 	if( cls.state != ca_disconnected && ( cls.changelevel || cls.changedemo ))
+ 		return;
+ 
++	if( SCR_LoadingHidesConsole( ))
++		return;
++
+ 	// check for console width changes from a vid mode change
+ 	Con_CheckResize ();
+ 
+diff --git a/engine/client/parse/cl_parse.c b/engine/client/parse/cl_parse.c
+index a289973..2306f6d 100644
+--- a/engine/client/parse/cl_parse.c
++++ b/engine/client/parse/cl_parse.c
+@@ -1759,6 +1759,7 @@ void CL_RegisterResources( sizebuf_t *msg, connprotocol_t proto )
+ 		if( !cl.video_prepped && !cl.audio_prepped )
+ 		{
+ 			Con_Printf( "Setting up renderer...\n" );
++			SCR_LoadingStage( "Loading player data", clgame.mapname, 92.0f );
+ 
+ 			// load tempent sprites (glowshell, muzzleflashes etc)
+ 			CL_LoadClientSprites ();
+diff --git a/engine/client/sound/s_load.c b/engine/client/sound/s_load.c
+index 25e1e88..d7af388 100644
+--- a/engine/client/sound/s_load.c
++++ b/engine/client/sound/s_load.c
+@@ -287,12 +287,17 @@ void S_EndRegistration( void )
+ 			S_FreeSound( sfx ); // don't need this sound
+ 	}
+ 
+-	// load everything in
+-	for( i = 0, sfx = s_knownSfx; i < s_numSfx; i++, sfx++ )
++	// load everything in, unless fast load leaves samples on disk until first play
++	if( Cvar_VariableValue( "cl_fastload" ) == 0.0f )
+ 	{
+-		if( !sfx->name[0] )
+-			continue;
+-		S_LoadSound( sfx );
++		for( i = 0, sfx = s_knownSfx; i < s_numSfx; i++, sfx++ )
++		{
++			if( !sfx->name[0] )
++				continue;
++			S_LoadSound( sfx );
++			if(( i & 7 ) == 0 )
++				SCR_LoadingStage( "Loading sounds", sfx->name, 74.0f + 10.0f * (float)i / (float)Q_max( 1, s_numSfx ));
++		}
+ 	}
+ 	s_registering = false;
+ }
+diff --git a/engine/common/common.h b/engine/common/common.h
+index 2ecf454..7bc10f2 100644
+--- a/engine/common/common.h
++++ b/engine/common/common.h
+@@ -827,6 +827,13 @@ void Con_Init( void );
+ void SCR_Init( void );
+ void SCR_UpdateScreen( void );
+ void SCR_BeginLoadingPlaque( qboolean is_background );
++void SCR_LoadingBegin( const char *mapname );
++void SCR_LoadingStage( const char *stage, const char *file, float progress );
++void SCR_LoadingPump( void );
++qboolean SCR_LoadingActive( void );
++qboolean SCR_LoadingHidesConsole( void );
++void SCR_LoadingEnd( void );
++void Sys_FlushBufferedLog( void );
+ void SCR_CheckStartupVids( void );
+ void SCR_Shutdown( void );
+ void Con_Print( const char *txt );
+diff --git a/engine/common/con_utils.c b/engine/common/con_utils.c
+index 2ae7f1e..cf04a32 100644
+--- a/engine/common/con_utils.c
++++ b/engine/common/con_utils.c
+@@ -849,11 +849,57 @@ static qboolean Cmd_GetCDList( const char *s, char *completedname, int length, q
+ 	return true;
+ }
+ 
++static void Cmd_MapsFolderStamp( char *out, size_t size, qboolean onlyingamedir )
++{
++	int search_flags = FS_SEARCH_SKIP_MOUNTED | ( onlyingamedir ? FS_SEARCH_GAMEDIRONLY : 0 );
++	search_t *t = FS_Search( "maps/*.bsp", false, search_flags );
++	int count = 0;
++	int newest = 0;
++	fs_offset_t total = 0;
++
++	if( t )
++	{
++		for( int i = 0; i < t->numfilenames; i++ )
++		{
++			if( Q_stricmp( COM_FileExtension( t->filenames[i] ), "bsp" ))
++				continue;
++			count++;
++			total += FS_FileSize( t->filenames[i], onlyingamedir );
++			newest ^= FS_FileTime( t->filenames[i], onlyingamedir ) + i;
++		}
++		Mem_Free( t );
++	}
++	Q_snprintf( out, size, "%d %d %d", count, newest, (int)total );
++}
++
++static qboolean Cmd_MapsListCacheValid( qboolean onlyingamedir )
++{
++	char stamp[64], saved[64];
++	fs_offset_t size = 0;
++	byte *data;
++
++	if( FS_FileSize( "maps.lst", onlyingamedir ) <= 0 )
++		return false;
++	data = FS_LoadFile( "maps.stamp", &size, onlyingamedir );
++	if( !data )
++		return false;
++	if( size >= (fs_offset_t)sizeof( saved ))
++		size = sizeof( saved ) - 1;
++	memcpy( saved, data, size );
++	saved[size] = '\0';
++	Mem_Free( data );
++	Cmd_MapsFolderStamp( stamp, sizeof( stamp ), onlyingamedir );
++	return !Q_strcmp( stamp, saved );
++}
++
+ static qboolean Cmd_CheckMapsList_R( qboolean fRefresh, qboolean onlyingamedir )
+ {
+ 	string mpfilter;
+ 	string result;
+ 
++	if( Cmd_MapsListCacheValid( onlyingamedir ))
++		return true; // maps folder unchanged, keep maps.lst
++
+ 	if( FS_FileSize( "maps.lst", onlyingamedir ) > 0 && !fRefresh )
+ 		return true; // exist
+ 
+@@ -995,6 +1041,9 @@ static qboolean Cmd_CheckMapsList_R( qboolean fRefresh, qboolean onlyingamedir )
+ 	// write generated maps.lst
+ 	if( FS_WriteFile( "maps.lst", buffer, size))
+ 	{
++		char stamp[64];
++		Cmd_MapsFolderStamp( stamp, sizeof( stamp ), onlyingamedir );
++		FS_WriteFile( "maps.stamp", stamp, Q_strlen( stamp ));
+ 		if( buffer ) Mem_Free( buffer );
+ 		return true;
+ 	}
+diff --git a/engine/common/dedicated.c b/engine/common/dedicated.c
+index 4be46bd..e4b295d 100644
+--- a/engine/common/dedicated.c
++++ b/engine/common/dedicated.c
+@@ -121,6 +121,33 @@ void SCR_BeginLoadingPlaque( qboolean is_background )
+ 
+ }
+ 
++void SCR_LoadingBegin( const char *mapname )
++{
++}
++
++void SCR_LoadingStage( const char *stage, const char *file, float progress )
++{
++}
++
++void SCR_LoadingPump( void )
++{
++}
++
++qboolean SCR_LoadingActive( void )
++{
++	return false;
++}
++
++qboolean SCR_LoadingHidesConsole( void )
++{
++	return false;
++}
++
++void SCR_LoadingEnd( void )
++{
++}
++
++
+ void S_StopAllSounds( qboolean ambient )
+ {
+ 
+diff --git a/engine/common/mod_bmodel.c b/engine/common/mod_bmodel.c
+index bf75990..0b46db9 100644
+--- a/engine/common/mod_bmodel.c
++++ b/engine/common/mod_bmodel.c
+@@ -2315,7 +2315,13 @@ static int Mod_LoadEntities_splitstr_handler( char *prev, char *next, void *user
+ 	// make sure that wad does really exists
+ 	if( FS_FileExists( normalizedWadName, false ))
+ 	{
+-		int num = w->wadcount++;
++		const char *disk = g_fsapi.GetDiskPath( normalizedWadName, false );
++		int num;
++
++		if( disk && disk[0] && !g_fsapi.GetArchiveByName( normalizedWadName, NULL ))
++			g_fsapi.MountArchive_Fullpath( disk, FS_NOWRITE_PATH );
++
++		num = w->wadcount++;
+ 
+ 		// FIXME: that's right, it goes into host.mempool!
+ 		w->wadlist = Mem_Realloc( host.mempool, w->wadlist, w->wadcount * sizeof( *w->wadlist ));
+diff --git a/engine/common/sys_con.c b/engine/common/sys_con.c
+index 13035cf..e8ee481 100644
+--- a/engine/common/sys_con.c
++++ b/engine/common/sys_con.c
+@@ -80,6 +80,19 @@ static void Sys_FlushLogfile( void )
+ 		fflush( s_ld.logfile );
+ }
+ 
++static char s_loadbuf[8192];
++static int s_loadlen;
++
++void Sys_FlushBufferedLog( void )
++{
++	if( s_ld.logfile && s_loadlen > 0 )
++	{
++		write( s_ld.logfileno, s_loadbuf, s_loadlen );
++		s_loadlen = 0;
++	}
++	Sys_FlushLogfile();
++}
++
+ void Sys_InitLog( void )
+ {
+ 	if( Sys_CheckParm( "-log" ))
+@@ -347,6 +360,8 @@ void Sys_PrintLog( const char *pMsg )
+ 	// spew to engine.log
+ 	if( s_ld.logfile )
+ 	{
++		qboolean fast = Cvar_VariableValue( "cl_fastload" ) != 0.0f && SCR_LoadingActive();
++
+ 		if( s_ld.log_time && crt_tm != NULL )
+ 		{
+ 			logtime_len = strftime( logtime, sizeof( logtime ), "[%Y:%m:%d|%H:%M:%S] ", crt_tm ); //full time
+@@ -358,8 +373,41 @@ void Sys_PrintLog( const char *pMsg )
+ 			logtime_len = 0;
+ 		}
+ 
+-		Sys_WriteLogfile( s_ld.logfileno, logtime, logtime_len, log_msg );
+-		Sys_FlushLogfile();
++		if( fast )
++		{
++			size_t need = logtime_len + Q_strlen( log_msg );
++			if( s_loadlen + (int)need >= (int)sizeof( s_loadbuf ))
++			{
++				if( s_loadlen > 0 )
++					write( s_ld.logfileno, s_loadbuf, s_loadlen );
++				s_loadlen = 0;
++				Sys_FlushLogfile();
++			}
++			if( need < sizeof( s_loadbuf ))
++			{
++				if( logtime_len )
++				{
++					memcpy( s_loadbuf + s_loadlen, logtime, logtime_len );
++					s_loadlen += logtime_len;
++				}
++				memcpy( s_loadbuf + s_loadlen, log_msg, Q_strlen( log_msg ));
++				s_loadlen += Q_strlen( log_msg );
++			}
++			else
++			{
++				Sys_WriteLogfile( s_ld.logfileno, logtime, logtime_len, log_msg );
++			}
++		}
++		else
++		{
++			if( s_loadlen > 0 )
++			{
++				write( s_ld.logfileno, s_loadbuf, s_loadlen );
++				s_loadlen = 0;
++			}
++			Sys_WriteLogfile( s_ld.logfileno, logtime, logtime_len, log_msg );
++			Sys_FlushLogfile();
++		}
+ 	}
+ }
+ 
+diff --git a/engine/server/sv_custom.c b/engine/server/sv_custom.c
+index ba59734..8fab6c2 100644
+--- a/engine/server/sv_custom.c
++++ b/engine/server/sv_custom.c
+@@ -242,7 +242,8 @@ void SV_TransferConsistencyInfo( void )
+ 
+ static void SV_SendConsistencyList( sv_client_t *cl, sizebuf_t *msg )
+ {
+-	if( svs.maxclients == 1 || !sv_consistency.value || !sv.num_consistency || FBitSet( cl->flags, FCL_HLTV_PROXY ))
++	if( svs.maxclients == 1 || !sv_consistency.value || !sv.num_consistency || FBitSet( cl->flags, FCL_HLTV_PROXY )
++		|| ( Cvar_VariableValue( "cl_fastload" ) != 0.0f && NET_IsLocalAddress( cl->netchan.remote_address )))
+ 	{
+ 		ClearBits( cl->flags, FCL_FORCE_UNMODIFIED );
+ 		MSG_WriteOneBit( msg, 0 );
+diff --git a/engine/server/sv_game.c b/engine/server/sv_game.c
+index c8459d1..7916b07 100644
+--- a/engine/server/sv_game.c
++++ b/engine/server/sv_game.c
+@@ -1284,6 +1284,13 @@ static int GAME_EXPORT pfnPrecacheModel( const char *s )
+ 		return 0;
+ 
+ 	sv.models[i] = Mod_ForName( sv.model_precache[i], false, true );
++	if( sv.state == ss_loading )
++	{
++		float progress = 28.0f + (float)i * 0.04f;
++		if( progress > 47.0f )
++			progress = 47.0f;
++		SCR_LoadingStage( "Loading models", sv.model_precache[i], progress );
++	}
+ 
+ 	if( !optional )
+ 		SetBits( sv.model_precache_flags[i], RES_FATALIFMISSING );
+diff --git a/engine/server/sv_init.c b/engine/server/sv_init.c
+index 747c099..195848f 100644
+--- a/engine/server/sv_init.c
++++ b/engine/server/sv_init.c
+@@ -178,6 +178,13 @@ int GAME_EXPORT SV_SoundIndex( const char *filename )
+ 
+ 	// register new sound
+ 	Q_strncpy( sv.sound_precache[i], name, sizeof( sv.sound_precache[i] ));
++	if( sv.state == ss_loading )
++	{
++		float progress = 40.0f + (float)i * 0.02f;
++		if( progress > 48.0f )
++			progress = 48.0f;
++		SCR_LoadingStage( "Loading sounds", name, progress );
++	}
+ 
+ 	if( sv.state != ss_loading )
+ 	{
+@@ -1034,7 +1041,10 @@ qboolean SV_SpawnServer( const char *mapname, const char *startspot, qboolean ba
+ 
+ 	Q_snprintf( sv.model_precache[WORLD_INDEX], sizeof( sv.model_precache[0] ), "maps/%s.bsp", sv.name );
+ 	SetBits( sv.model_precache_flags[WORLD_INDEX], RES_FATALIFMISSING );
++	SCR_LoadingBegin( sv.name );
++	SCR_LoadingStage( "Loading map geometry", sv.model_precache[WORLD_INDEX], 8.0f );
+ 	sv.worldmodel = sv.models[WORLD_INDEX] = Mod_LoadWorld( sv.model_precache[WORLD_INDEX], true );
++	SCR_LoadingStage( "Loading textures", sv.model_precache[WORLD_INDEX], 28.0f );
+ 
+ 	if( !sv.worldmodel )
+ 		return false;
+diff --git a/filesystem/dir.c b/filesystem/dir.c
+index b18c99d..fb9150e 100644
+--- a/filesystem/dir.c
++++ b/filesystem/dir.c
+@@ -471,7 +471,36 @@ static void FS_Search_DIR( searchpath_t *search, stringlist_t *list, const char
+ 	}
+ 
+ 	stringlistinit( &dirlist );
+-	listdirectory( &dirlist, netpath, false );
++	{
++		dir_t *cached = search->dir;
++		const char *cursor = basepath;
++		while( cached && cached->numentries > 0 && cursor && cursor[0] )
++		{
++			char part[MAX_SYSPATH];
++			const char *slash = Q_strchr( cursor, '/' );
++			int index;
++			if( !slash )
++				break;
++			Q_strncpy( part, cursor, slash - cursor + 1 );
++			part[slash - cursor] = '\0';
++			index = FS_FindDirEntry( cached, part, false );
++			if( index < 0 )
++			{
++				cached = NULL;
++				break;
++			}
++			cached = &cached->entries[index];
++			cursor = slash + 1;
++		}
++		if( cached && cached->numentries == DIRENTRY_NOT_SCANNED )
++			FS_PopulateDirEntries( cached, netpath );
++		if( cached && cached->numentries > 0 && ( !cursor || !cursor[0] ))
++		{
++			for( dirlistindex = 0; dirlistindex < cached->numentries; dirlistindex++ )
++				stringlistappend( &dirlist, cached->entries[dirlistindex].name );
++		}
++		else listdirectory( &dirlist, netpath, false );
++	}
+ 
+ 	Q_strncpy( temp, basepath, sizeof( temp ));
+ 
+@@ -480,18 +509,7 @@ static void FS_Search_DIR( searchpath_t *search, stringlist_t *list, const char
+ 		Q_strncpy( &temp[basepathlength], dirlist.strings[dirlistindex], sizeof( temp ) - basepathlength );
+ 
+ 		if( matchpattern( temp, (char *)pattern, true ) )
+-		{
+-			int resultlistindex;
+-
+-			for( resultlistindex = 0; resultlistindex < list->numstrings; resultlistindex++ )
+-			{
+-				if( !Q_strcmp( list->strings[resultlistindex], temp ) )
+-					break;
+-			}
+-
+-			if( resultlistindex == list->numstrings )
+-				stringlistappend( list, temp );
+-		}
++			stringlistappend( list, temp );
+ 	}
+ 
+ 	stringlistfreecontents( &dirlist );
+diff --git a/filesystem/searchpath.c b/filesystem/searchpath.c
+index 0702f37..5a64f5a 100644
+--- a/filesystem/searchpath.c
++++ b/filesystem/searchpath.c
+@@ -18,6 +18,7 @@ GNU General Public License for more details.
+ 
+ #include "build.h"
+ #include <stdlib.h>
++#include <string.h>
+ #include "port.h"
+ #include "defaults.h"
+ #include "crtlib.h"
+@@ -212,6 +213,17 @@ void FS_AddGameDirectory( const char *dir, uint flags )
+ 				continue;
+ 			}
+ 
++			// Large packs ship many unused WADs. Mount only the ones the HUD needs now.
++			// The current map mounts the WADs named by its worldspawn "wad" key.
++			if( g_archives[j].type == SEARCHPATH_WAD )
++			{
++				const char *wad = COM_FileWithoutPath( list.strings[i] );
++				if( Q_stricmp( wad, "gfx.wad" ) && Q_stricmp( wad, "fonts.wad" ) && Q_stricmp( wad, "cached.wad" )
++					&& Q_stricmp( wad, "tempdecal.wad" ) && Q_stricmp( wad, "decals.wad" ) && Q_stricmp( wad, "pldecal.wad" )
++					&& Q_stricmp( wad, "spraypaint.wad" ))
++					continue;
++			}
++
+ 			FS_AddArchive_Fullpath( &g_archives[j], fullpath, flags );
+ 		}
+ 	}
+@@ -1041,6 +1053,16 @@ search_t *FS_Search( const char *pattern, int caseinsensitive, int search_flags
+ 	if( resultlist.numstrings )
+ 	{
+ 		stringlistsort( &resultlist );
++		for( int i = 1; i < resultlist.numstrings; )
++		{
++			if( !Q_strcmp( resultlist.strings[i], resultlist.strings[i - 1] ))
++			{
++				Mem_Free( resultlist.strings[i] );
++				memmove( &resultlist.strings[i], &resultlist.strings[i + 1], ( resultlist.numstrings - i - 1 ) * sizeof( char* ));
++				resultlist.numstrings--;
++			}
++			else i++;
++		}
+ 		numfiles = resultlist.numstrings;
+ 		numchars = 0;
+ 

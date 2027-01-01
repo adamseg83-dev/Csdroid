@@ -1,7 +1,7 @@
 diff --git a/ref/gl/gl_local.h b/ref/gl/gl_local.h
 --- a/ref/gl/gl_local.h
 +++ b/ref/gl/gl_local.h
-@@ -815,6 +815,16 @@
+@@ -815,7 +815,15 @@
  extern convar_t r_ripple;
  extern convar_t r_ripple_updatetime;
  extern convar_t r_ripple_spawntime;
@@ -53,7 +53,7 @@ diff --git a/ref/gl/gl_opengl.c b/ref/gl/gl_opengl.c
 diff --git a/ref/gl/gl_rmain.c b/ref/gl/gl_rmain.c
 --- a/ref/gl/gl_rmain.c
 +++ b/ref/gl/gl_rmain.c
-@@ -1088,6 +1088,118 @@
+@@ -1088,6 +1088,107 @@
  	RI.farClip = 0;
  }
  
@@ -161,7 +161,7 @@ diff --git a/ref/gl/gl_rmain.c b/ref/gl/gl_rmain.c
  /*
  ===============
  R_RenderFrame
-@@ -1125,7 +1237,11 @@
+@@ -1125,7 +1237,10 @@
  	tr.realframecount++; // right called after viewmodel events
  	R_RenderScene();
  

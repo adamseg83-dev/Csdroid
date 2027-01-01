@@ -135,7 +135,9 @@ static const char *g_saveCvars[] = {
 	"cl_impact_sound", "cl_impact_sound_dir",
 	"cl_impact_sound_dir_dirt", "cl_impact_sound_dir_metal", "cl_impact_sound_dir_wood",
 	"cl_impact_sound_dir_concrete", "cl_impact_sound_dir_glass", "cl_impact_sound_dir_water",
-	"cl_impact_sound_dir_flesh"
+	"cl_impact_sound_dir_flesh",
+	"cl_loadingscreen", "cl_loading_stage", "cl_loading_file", "cl_loading_eta", "cl_loading_console",
+	"cl_loading_bar_r", "cl_loading_bar_g", "cl_loading_bar_b", "cl_loading_bg", "cl_fastload"
 };
 
 static void SaveGameSettings()
@@ -165,8 +167,8 @@ public:
 	}
 private:
 	void _Init() override;
-	CMenuSlider s[52];
-	CMenuCheckBox c[32];
+	CMenuSlider s[56];
+	CMenuCheckBox c[38];
 	CMenuField soundDir;
 	CMenuField soundDirt;
 	CMenuField soundMetal;
@@ -309,6 +311,17 @@ void CMenuCsdroidSettings::_Init()
 	soundFlesh.SetRect( 280, 1640, 180, 32 );
 	soundFlesh.LinkCvar( "cl_impact_sound_dir_flesh" );
 	AddItem( soundFlesh );
+
+	AddCheck( this, c[32], "Loading screen", "cl_loadingscreen", 80, 1700 );
+	AddCheck( this, c[33], "Loading stage text", "cl_loading_stage", 280, 1700 );
+	AddCheck( this, c[34], "Loading file name", "cl_loading_file", 520, 1700 );
+	AddCheck( this, c[35], "Loading ETA", "cl_loading_eta", 80, 1760 );
+	AddCheck( this, c[36], "Console while loading", "cl_loading_console", 280, 1760 );
+	AddCheck( this, c[37], "Faster map load", "cl_fastload", 560, 1760 );
+	AddSlider( this, s[43], "Load bar red", "cl_loading_bar_r", 0, 255, 5, 80, 1820 );
+	AddSlider( this, s[44], "Load bar green", "cl_loading_bar_g", 0, 255, 5, 280, 1820 );
+	AddSlider( this, s[45], "Load bar blue", "cl_loading_bar_b", 0, 255, 5, 480, 1820 );
+	AddSlider( this, s[46], "Load background 0-2", "cl_loading_bg", 0, 2, 1, 680, 1820 );
 }
 
 ADD_MENU( menu_csdroid, CMenuCsdroidSettings, UI_CsdroidSettings_Menu );
