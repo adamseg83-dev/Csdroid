@@ -405,12 +405,41 @@ void CsdroidFeatures_Init( void )
 	EnsureImpactDirs();
 }
 
+static void CsdroidDebugLine( int y, const char *text )
+{
+	gEngfuncs.pfnDrawConsoleString( 12, y, (char *)text );
+}
+
 void CsdroidFeatures_Draw( void )
 {
 	if( Csdroid_CustomCrosshair() && !g_iUser1 )
 		DrawCrosshairShape();
 	DrawMinimap();
 	DrawImpacts();
+
+	if( CVAR_GET_FLOAT( "csdroid_debug" ) == 0.0f )
+		return;
+
+	char line[96];
+	int y = 80;
+	FillRGBA( 8, 72, 420, 150, 0, 0, 0, 160 );
+	CsdroidDebugLine( y, "client build phone-fix-3" ); y += 16;
+	snprintf( line, sizeof( line ), "xh %.0f minimap %.0f tracer %.0f weather %.0f",
+		CVAR_GET_FLOAT( "cl_xh" ), CVAR_GET_FLOAT( "cl_minimap" ),
+		CVAR_GET_FLOAT( "cl_tracer" ), CVAR_GET_FLOAT( "cl_weather_fx" ) );
+	CsdroidDebugLine( y, line ); y += 16;
+	snprintf( line, sizeof( line ), "fov %.0f vfov %.0f vmfov %.0f recoil %.2f",
+		CVAR_GET_FLOAT( "cl_fov" ), CVAR_GET_FLOAT( "cl_vfov" ),
+		CVAR_GET_FLOAT( "viewmodel_fov" ), CVAR_GET_FLOAT( "mp_recoil_scale" ) );
+	CsdroidDebugLine( y, line ); y += 16;
+	snprintf( line, sizeof( line ), "postfx %.0f bloom %.2f killfeed %.0f",
+		CVAR_GET_FLOAT( "r_postfx" ), CVAR_GET_FLOAT( "r_bloom" ),
+		CVAR_GET_FLOAT( "hud_killfeed_time" ) );
+	CsdroidDebugLine( y, line ); y += 16;
+	snprintf( line, sizeof( line ), "draw xh %d minimap %d",
+		Csdroid_CustomCrosshair() && !g_iUser1,
+		CVAR_GET_FLOAT( "cl_minimap" ) != 0.0f && !g_iUser1 );
+	CsdroidDebugLine( y, line );
 }
 
 void CsdroidFeatures_Frame( float flTime )

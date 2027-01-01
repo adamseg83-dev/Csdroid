@@ -214,29 +214,42 @@ void CMenuCsdroidSettings::ShowTab( int next )
 	}
 }
 
+static CMenuAction g_rowLabels[96];
+static int g_rowLabelCount;
+
 static void AddRowCheck( CMenuCsdroidSettings *menu, int page, CMenuCheckBox &c, const char *name, const char *cvar )
 {
-	int y = 8 + menu->rows[page] * 52;
-	c.SetNameAndStatus( name, cvar );
+	int y = 8 + menu->rows[page] * 44;
+	CMenuAction &label = g_rowLabels[g_rowLabelCount++];
+	c.SetNameAndStatus( "", cvar );
 	c.LinkCvar( cvar );
 	c.bUpdateImmediately = true;
-	c.SetRect( 16, y, 640, 40 );
+	c.SetRect( 12, y + 6, 32, 32 );
+	label.szName = name;
+	label.SetRect( 52, y + 4, 520, 36 );
+	label.iFlags |= QMF_INACTIVE;
 	menu->pages[page].AddItem( c );
+	menu->pages[page].AddItem( label );
 	menu->rows[page]++;
 }
 
 static void AddRowSlider( CMenuCsdroidSettings *menu, int page, CMenuSlider &sl, CMenuAction &value, const char *name, const char *cvar, float lo, float hi, float step )
 {
-	int y = 8 + menu->rows[page] * 52;
-	sl.SetNameAndStatus( name, cvar );
+	int y = 8 + menu->rows[page] * 44;
+	CMenuAction &label = g_rowLabels[g_rowLabelCount++];
+	sl.SetNameAndStatus( "", cvar );
 	sl.Setup( lo, hi, step );
 	sl.LinkCvar( cvar );
 	sl.bUpdateImmediately = true;
-	sl.SetRect( 280, y + 16, 300, 28 );
+	sl.SetRect( 250, y + 8, 280, 28 );
+	label.szName = name;
+	label.SetRect( 12, y + 4, 230, 36 );
+	label.iFlags |= QMF_INACTIVE;
 	value.szName = "";
 	value.szStatusText = cvar;
-	value.SetRect( 590, y + 8, 90, 36 );
+	value.SetRect( 540, y + 4, 90, 36 );
 	value.iFlags |= QMF_INACTIVE;
+	menu->pages[page].AddItem( label );
 	menu->pages[page].AddItem( sl );
 	menu->pages[page].AddItem( value );
 	menu->rows[page]++;
@@ -295,25 +308,26 @@ void CMenuCsdroidSettings::_Init()
 	g_settings = this;
 	tab = 0;
 	sliderCount = 0;
+	g_rowLabelCount = 0;
 	memset( rows, 0, sizeof( rows ) );
 
 	done.szName = "Done";
-	done.SetRect( 820, 700, 160, 40 );
+	done.SetRect( 840, 690, 140, 40 );
 	done.onReleased = VoidCb( &CMenuCsdroidSettings::SaveAndClose );
 	AddItem( done );
 
-	buildTag.szName = "Csdroid build phone-fix-2";
-	buildTag.SetRect( 20, 700, 420, 36 );
+	buildTag.szName = "Csdroid build phone-fix-3";
+	buildTag.SetRect( 300, 690, 420, 36 );
 	buildTag.iFlags |= QMF_INACTIVE;
 	AddItem( buildTag );
 
 	for( int i = 0; i < 9; i++ )
 	{
 		tabs[i].szName = tabNames[i];
-		tabs[i].SetRect( 20 + ( i % 5 ) * 190, 16 + ( i / 5 ) * 44, 180, 38 );
+		tabs[i].SetRect( 300 + i * 76, 36, 72, 32 );
 		tabs[i].onReleased = CEventCallback( TabPressed, (void *)(intptr_t)i );
 		AddItem( tabs[i] );
-		pages[i].SetRect( 20, 110, 980, 570 );
+		pages[i].SetRect( 300, 78, 700, 600 );
 		AddItem( pages[i] );
 	}
 
@@ -383,7 +397,7 @@ void CMenuCsdroidSettings::_Init()
 	AddRowCheck( this, 7, c[23], "Impact particles", "cl_impact" );
 	AddRowCheck( this, 7, c[24], "Impact sounds", "cl_impact_sound" );
 	soundDir.szName = "Impact sound folder";
-	soundDir.SetRect( 16, 8 + rows[7] * 52, 640, 40 );
+	soundDir.SetRect( 12, 8 + rows[7] * 44, 520, 36 );
 	soundDir.LinkCvar( "cl_impact_sound_dir" );
 	pages[7].AddItem( soundDir );
 	rows[7]++;

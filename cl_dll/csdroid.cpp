@@ -118,6 +118,20 @@ static void CmdOpenSettings( void )
 	gEngfuncs.pfnClientCmd( "menu_csdroid\n" );
 }
 
+static void CmdStatus( void )
+{
+	gEngfuncs.Con_Printf( "client build phone-fix-3\n" );
+	gEngfuncs.Con_Printf( "cl_xh %.0f cl_minimap %.0f cl_tracer %.0f cl_weather_fx %.0f\n",
+		CVAR_GET_FLOAT( "cl_xh" ), CVAR_GET_FLOAT( "cl_minimap" ),
+		CVAR_GET_FLOAT( "cl_tracer" ), CVAR_GET_FLOAT( "cl_weather_fx" ) );
+	gEngfuncs.Con_Printf( "cl_fov %.0f cl_vfov %.0f viewmodel_fov %.0f mp_recoil_scale %.2f\n",
+		CVAR_GET_FLOAT( "cl_fov" ), CVAR_GET_FLOAT( "cl_vfov" ),
+		CVAR_GET_FLOAT( "viewmodel_fov" ), CVAR_GET_FLOAT( "mp_recoil_scale" ) );
+	gEngfuncs.Con_Printf( "r_postfx %.0f r_bloom %.2f hud_killfeed_time %.0f\n",
+		CVAR_GET_FLOAT( "r_postfx" ), CVAR_GET_FLOAT( "r_bloom" ),
+		CVAR_GET_FLOAT( "hud_killfeed_time" ) );
+}
+
 float CL_RecoilRecover( void )
 {
 	float recover = CVAR_GET_FLOAT( "cl_recoil_recover" );
@@ -166,6 +180,8 @@ void Csdroid_Init( void )
 	gEngfuncs.pfnAddCommand( "csdroid_dm", CmdDm );
 	gEngfuncs.pfnAddCommand( "csdroid_savesettings", CmdSaveSettings );
 	gEngfuncs.pfnAddCommand( "csdroid_settings", CmdOpenSettings );
+	gEngfuncs.pfnAddCommand( "csdroid_status", CmdStatus );
+	CVAR_CREATE( "csdroid_debug", "0", 0 );
 
 	g_savedWeapons = g_lastWeapons = 0;
 	g_dead = false;
