@@ -1,5 +1,3 @@
-# Letak di: .github/workflows/build.yml (branch main)
-# Jalankan: tab Actions -> "CS16 satu APK" -> Run workflow
 name: CS16 satu APK
 on: workflow_dispatch
 
@@ -23,7 +21,6 @@ jobs:
           repository: adamseg83-dev/Xashdroid
           submodules: recursive
 
-      # Branch yang dipilih masa Run workflow, jadi code yang diubah turut dibuild
       - name: Checkout Csdroid
         uses: actions/checkout@v5
         with:
@@ -36,11 +33,14 @@ jobs:
           git apply --verbose csdroid/engine-v3.patch
           cat csdroid/v4part_*.part > /tmp/v4.b64
           base64 -d /tmp/v4.b64 | tar -xzf - -C /tmp
+          cat csdroid/v5part_*.part > /tmp/v5.b64
+          base64 -d /tmp/v5.b64 | gzip -dc > /tmp/csdroid-v5.patch
           git apply --verbose /tmp/engine-v4.patch
           git -C csdroid apply --verbose cs.patch
           git -C csdroid apply --verbose csdroid-loadout-v2.patch
           git -C csdroid apply --verbose csdroid-v3.patch
           git -C csdroid apply --verbose /tmp/csdroid-v4.patch
+          patch -p1 -d csdroid < /tmp/csdroid-v5.patch
 
       - name: Pulihkan cache
         uses: actions/cache/restore@v6
@@ -90,7 +90,6 @@ jobs:
                           && new File(base, "valve").isDirectory();
 
                   if (!allowed || !data) {
-                      // Skrin asal Xash: minta permission / pilih folder game
                       Toast.makeText(this, "Benarkan akses fail, dan letak valve + cstrike dalam "
                               + base, Toast.LENGTH_LONG).show();
                       startActivity(new Intent(this, MainActivity.class));
@@ -122,7 +121,6 @@ jobs:
           text = text.replace('android:label="@string/app_name"', 'android:label="CS 1.6"', 1)
           manifest.write_text(text)
 
-          # Butang Play kat Library guna file CS dalam app, bukan APK asing
           game = main / 'java/su/xash/engine/model/Game.kt'
           src = game.read_text()
           mark = 'if (externalGame && packageNames != null) {'
@@ -162,12 +160,10 @@ jobs:
           unzip -l "$CSAPK"
           unzip -q "$CSAPK" 'lib/*' -d cs
           unzip -q "$CSAPK" 'assets/*' -d cs || echo "Tiada assets, skip"
-          # kekalkan libc++ milik engine kalau dia dah ada
           for f in cs/lib/*/libc++_shared.so; do
             [ -e "$f" ] || continue
             if unzip -l merged.apk "${f#cs/}" > /dev/null; then rm "$f"; fi
           done
-          # libmenu & libclient versi CS sengaja ganti yang asal
           (cd cs && zip -q -r -D ../merged.apk lib assets)
           zip -q -d merged.apk 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.MF' || true
           TOOLS=$GITHUB_WORKSPACE/sdk/build-tools/36.0.0
