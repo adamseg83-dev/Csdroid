@@ -35,6 +35,7 @@
 #include "camera.h"
 
 #include "draw_util.h"
+#include "csdroid.h"
 
 #if _WIN32
 #define strncasecmp _strnicmp
@@ -46,6 +47,20 @@ cvar_t *cl_fog_b;
 cvar_t *cl_fog_density;
 
 extern client_sprite_t *GetSpriteList(client_sprite_t *pList, const char *psz, int iRes, int iCount);
+
+// warzone movement and tactical slide are predicted by pm_shared. They run only
+// on a local server, so remote servers keep the stock movement prediction.
+int CL_WarzoneMove( void )
+{
+	return gEngfuncs.pfnGetCvarFloat( "host_serverstate" ) != 0.0f
+		&& gEngfuncs.pfnGetCvarFloat( "cl_warzone_move" ) > 0.0f;
+}
+
+int CL_WarzoneSlide( void )
+{
+	return gEngfuncs.pfnGetCvarFloat( "host_serverstate" ) != 0.0f
+		&& gEngfuncs.pfnGetCvarFloat( "cl_warzone_slide" ) > 0.0f;
+}
 
 // Team Colors
 int iNumberOfTeamColors = 3;
@@ -279,6 +294,12 @@ int __MsgFunc_ReceiveW(const char *pszName, int iSize, void *pbuf)
 }
 
 // This is called every time the DLL is loaded
+int CL_Bhop( void )
+{
+	return gEngfuncs.pfnGetCvarFloat( "host_serverstate" ) != 0.0f
+		&& gEngfuncs.pfnGetCvarFloat( "sv_autobunnyhopping" ) > 0.0f;
+}
+
 void CHud :: Init( void )
 {
 	SetGameType(); // call it first, so we will know gamedir at very early stage
@@ -326,6 +347,8 @@ void CHud :: Init( void )
 	cscl_mapprefix = CVAR_CREATE( "cscl_mapprefix", "", 0 );
 	cscl_currentmoney = CVAR_CREATE( "cscl_currentmoney", "0", 0 );
 	CVAR_CREATE( "teammenu_showscores", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_warzone_move", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_warzone_slide", "1", FCVAR_ARCHIVE );
 	CVAR_CREATE( "menu_bg_fill", "0", FCVAR_ARCHIVE );
 	CVAR_CREATE( "buymenu_stayon", "0", FCVAR_ARCHIVE );
 
@@ -337,6 +360,23 @@ void CHud :: Init( void )
 	cl_min_t     = CVAR_CREATE( "cl_min_t", "1", FCVAR_ARCHIVE );
 	cl_min_ct    = CVAR_CREATE( "cl_min_ct", "2", FCVAR_ARCHIVE );
 	default_fov  = CVAR_CREATE( "default_fov", "90", 0 );
+	CVAR_CREATE( "hud_hp_size", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_hp_x", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_hp_y", "100", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_am_size", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_am_x", "100", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_am_y", "100", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_st_size", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_st_x", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_st_y", "35", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_scale", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_alpha", "110", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_hue", "345", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_rainbow", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_speed", "60", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_stats", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_offx", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_offy", "0", FCVAR_ARCHIVE );
 	m_pCvarDraw  = CVAR_CREATE( "hud_draw", "1", FCVAR_ARCHIVE );
 	fastsprites  = CVAR_CREATE( "fastsprites", "0", FCVAR_ARCHIVE );
 	cl_gunsmoke  = CVAR_CREATE( "cl_gunsmoke", "0", FCVAR_ARCHIVE );
@@ -412,6 +452,8 @@ void CHud :: Init( void )
 	m_Message.Init();
 	m_StatusBar.Init();
 	m_DeathNotice.Init();
+	m_CS2.Init();
+	Csdroid_Init();
 	m_TextMessage.Init();
 	m_MOTD.Init();
 

@@ -36,6 +36,7 @@ version.
 #include "vgui_parser.h"
 #include <string.h>
 #include "draw_util.h"
+#include "modern_hud.h"
 
 int CHudTimer::Init()
 {
@@ -55,6 +56,9 @@ int CHudTimer::VidInit()
 
 int CHudTimer::Draw( float fTime )
 {
+	if( ModernHud::CS2() )
+		return 1;
+
 	if( gHUD.m_iHideHUDDisplay & ( HIDEHUD_TIMER | HIDEHUD_ALL ) )
 		return 1;
 

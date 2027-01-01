@@ -16,6 +16,7 @@
 // hud_redraw.cpp
 //
 #include <math.h>
+#include "loadout.h"
 #include "hud.h"
 #include "cl_util.h"
 #include "triangleapi.h"
@@ -121,6 +122,9 @@ int CHud :: Redraw( float flTime, int intermission )
 		// shown with Tab, as the VGUI2 table of the Steam version (it is not a part of the HUD there)
 		m_Scoreboard.Draw( flTime );
 	}
+
+	if( !intermission )
+		Loadout_Draw();
 
 	// are we in demo mode? do we need to draw the logo in the top corner?
 	if (m_iLogo)

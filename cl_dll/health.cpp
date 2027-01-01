@@ -253,6 +253,14 @@ int CHudHealth::Draw(float flTime)
 	if( !(gHUD.m_iHideHUDDisplay & HIDEHUD_HEALTH ) && !gEngfuncs.IsSpectateOnly() )
 	{
 		DrawHealthBar( flTime );
+		if( ModernHud::Enabled() )
+		{
+			const int idx = gEngfuncs.GetLocalPlayer()->index;
+			if( idx >= 1 && idx <= MAX_PLAYERS )
+				ModernHud::Stats( g_PlayerExtraInfo[idx].frags, g_PlayerExtraInfo[idx].deaths,
+					gHUD.m_Money.m_iMoneyCount,
+					(int)( gHUD.m_Timer.m_iTime + gHUD.m_Timer.m_fStartTime - gHUD.m_flTime ) );
+		}
 		DrawDamage( flTime );
 		DrawPain( flTime );
 	}

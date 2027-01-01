@@ -9,6 +9,8 @@ namespace ModernHud
 inline float Cvar( const char *n ) { return gEngfuncs.pfnGetCvarFloat( n ); }
 inline bool Enabled() { return Cvar( "hud_modern" ) != 0.0f; }
 
+inline bool CS2() { return Enabled() && Cvar( "hud_cs2" ) != 0.0f; }
+
 inline float Clamp( float v, float lo, float hi ) { return v < lo ? lo : ( v > hi ? hi : v ); }
 inline int Unit( const char *size ) { return (int)( ScreenHeight / 18 * Clamp( Cvar( size ), 0.5f, 2.5f ) ); }
 // kedudukan 0..100 ikut ruang yang tinggal pada skrin
@@ -70,6 +72,9 @@ inline int Number( int x, int y, int h, int value, int r, int g, int b )
 // slot 0 = darah, slot 1 = armor, dalam satu panel kiri bawah
 inline void Panel( int slot, int value, int, int, int )
 {
+	if( CS2() )
+		return; // drawn by CHudCS2
+
 	const int h = Unit( "hud_hp_size" ), pad = h / 3, t = h / 9 > 2 ? h / 9 : 2;
 	const int colW = h * 3, panelH = h + pad * 2;
 	const int x = Pos( "hud_hp_x", ScreenWidth, colW * 2 ) + slot * colW;
@@ -102,6 +107,9 @@ inline void Panel( int slot, int value, int, int, int )
 // kanan bawah: clip | simpanan. clip < 0 = senjata tanpa clip
 inline void Ammo( int clip, int reserve )
 {
+	if( CS2() )
+		return;
+
 	const int h = Unit( "hud_am_size" ), pad = h / 3, t = h / 9 > 2 ? h / 9 : 2;
 	const int panelW = h * 5, panelH = h + pad * 2;
 	const int x = Pos( "hud_am_x", ScreenWidth, panelW );
@@ -150,7 +158,7 @@ inline void Text( int x, int y, int px, const char *s, bool rgb )
 // statistik: kedudukan dan saiz sendiri
 inline void Stats( int kills, int deaths, int money, int seconds )
 {
-	if( Cvar( "hud_stats" ) == 0.0f )
+	if( Cvar( "hud_stats" ) == 0.0f || CS2() )
 		return;
 
 	int px = (int)( ScreenHeight / 270.0f * Clamp( Cvar( "hud_st_size" ), 0.5f, 2.5f ) + 0.5f );

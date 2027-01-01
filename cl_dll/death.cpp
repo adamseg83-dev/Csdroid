@@ -22,6 +22,7 @@
 #include <string.h>
 #include <stdio.h>
 #include "draw_util.h"
+#include "modern_hud.h"
 #include "strl.h"
 
 float color[3];
@@ -115,6 +116,14 @@ int CHudDeathNotice :: Draw( float flTime )
 			x = ScreenWidth - DrawUtils::ConsoleStringLen(rgDeathNoticeList[i].szVictim) - (gHUD.GetSpriteRect(id).Width());
 			if( rgDeathNoticeList[i].iHeadShotId )
 				x -= gHUD.GetSpriteRect(m_HUD_d_headshot).Width();
+
+			if( ModernHud::CS2() )
+			{
+				int left = x;
+				if( !rgDeathNoticeList[i].bSuicide )
+					left -= 5 + DrawUtils::ConsoleStringLen( rgDeathNoticeList[i].szKiller );
+				FillRGBABlend( left - 6, y - 1, ScreenWidth - left + 6, 18, 0, 0, 0, 150 );
+			}
 
 			if ( !rgDeathNoticeList[i].bSuicide )
 			{

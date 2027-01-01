@@ -1,4 +1,4 @@
-# Tambah FOV, weapon FOV dan aspect ratio. Dipanggil oleh CMakeLists.txt masa build.
+# Build-time menu and HUD hooks. The stock main menu, team menu and buy menu stay unchanged.
 from pathlib import Path
 import re
 
@@ -14,71 +14,6 @@ def patch(path, pattern, add, after=True):
     assert m, (path, pattern)
     i = m.end() if after else m.start()
     f.write_bytes((s[:i] + add + s[i:]).encode('utf-8', 'surrogateescape'))
-
-
-patch('cl_dll/hud.cpp', r'default_fov\s*=\s*CVAR_CREATE\([^;]*;', '''
-	CVAR_CREATE( "cl_fov", "90", FCVAR_ARCHIVE );
-	CVAR_CREATE( "viewmodel_fov", "90", FCVAR_ARCHIVE );
-	CVAR_CREATE( "cl_aspect", "0", FCVAR_ARCHIVE );''')
-
-# FOV biasa sahaja (90). Zoom scope tak diubah.
-patch('cl_dll/hud_update.cpp', r'cdata->fov = m_iFOV;', '''
-	if( m_iFOV == 90 )
-	{
-		const float fov = gEngfuncs.pfnGetCvarFloat( "cl_fov" );
-		if( fov >= 70.0f && fov <= 120.0f )
-			cdata->fov = fov;
-	}''')
-
-# Weapon FOV: skala model senjata pada paksi kiri/kanan dan atas/bawah
-patch('cl_dll/StudioModelRenderer.cpp',
-      r'void CStudioModelRenderer::StudioSetUpTransform[\s\S]*?(?=\r?\n\})', '''
-
-	const float vmfov = gEngfuncs.pfnGetCvarFloat( "viewmodel_fov" );
-	if( m_pCurrentEntity == gEngfuncs.GetViewModel() && gHUD.m_iFOV == 90 && vmfov >= 60.0f && vmfov <= 120.0f )
-	{
-		float world = gEngfuncs.pfnGetCvarFloat( "cl_fov" );
-		if( world < 70.0f || world > 120.0f )
-			world = 90.0f;
-		const float k = tan( world * M_PI / 360.0 ) / tan( vmfov * M_PI / 360.0 );
-
-		for( int c = 0; c < 4; c++ )
-		{
-			float v[3];
-			for( int r = 0; r < 3; r++ )
-				v[r] = (*m_protationmatrix)[r][c] - ( c == 3 ? m_vRenderOrigin[r] : 0.0f );
-
-			const float fwd = v[0] * m_vNormal[0] + v[1] * m_vNormal[1] + v[2] * m_vNormal[2];
-			for( int r = 0; r < 3; r++ )
-				(*m_protationmatrix)[r][c] = k * v[r] + ( 1.0f - k ) * fwd * m_vNormal[r]
-					+ ( c == 3 ? m_vRenderOrigin[r] : 0.0f );
-		}
-	}''')
-
-# Slider dalam Game options
-MENU = '3rdparty/mainui_cpp/menus/GameOptions.cpp'
-patch(MENU, r'#include "CheckBox.h"', '\n#include "Slider.h"')
-patch(MENU, r'CMenuSpinControl\s+maxFPS;', '\n\tCMenuSlider\tfov, vmfov, aspect;')
-patch(MENU, r'maxFPS\.WriteCvar\(\);', '\n\tfov.WriteCvar();\n\tvmfov.WriteCvar();\n\taspect.WriteCvar();')
-patch(MENU, r'maxFPS\.DiscardChanges\(\);', '\n\tfov.DiscardChanges();\n\tvmfov.DiscardChanges();\n\taspect.DiscardChanges();')
-patch(MENU, r'AddItem\( maxFPS \);', '''
-	fov.SetNameAndStatus( "FOV", "Field of view" );
-	fov.Setup( 70, 120, 1 );
-	fov.LinkCvar( "cl_fov" );
-	fov.SetCoord( 720, 280 );
-	AddItem( fov );
-
-	vmfov.SetNameAndStatus( "Weapon FOV", "Weapon model field of view" );
-	vmfov.Setup( 60, 120, 1 );
-	vmfov.LinkCvar( "viewmodel_fov" );
-	vmfov.SetCoord( 720, 360 );
-	AddItem( vmfov );
-
-	aspect.SetNameAndStatus( "Aspect ratio", "Far left = auto, 1.33 = 4:3, 1.78 = 16:9" );
-	aspect.Setup( 0, 2.4, 0.01 );
-	aspect.LinkCvar( "cl_aspect" );
-	aspect.SetCoord( 720, 440 );
-	AddItem( aspect );''')
 
 
 # ---- HUD boleh laras ----
@@ -112,258 +47,22 @@ patch('cl_dll/ammo.cpp', r'int CHudAmmo::Draw\(float flTime\)[\s\S]*?DrawUtils::
 		return 1;
 	}''')
 
-# Saiz dan kedudukan yang diguna oleh modern_hud.h (0..100)
 patch('cl_dll/hud.cpp', r'default_fov\s*=\s*CVAR_CREATE\([^;]*;', '''
-\tCVAR_CREATE( "hud_hp_size", "1", FCVAR_ARCHIVE );
-\tCVAR_CREATE( "hud_hp_x", "0", FCVAR_ARCHIVE );
-\tCVAR_CREATE( "hud_hp_y", "100", FCVAR_ARCHIVE );
-\tCVAR_CREATE( "hud_am_size", "1", FCVAR_ARCHIVE );
-\tCVAR_CREATE( "hud_am_x", "100", FCVAR_ARCHIVE );
-\tCVAR_CREATE( "hud_am_y", "100", FCVAR_ARCHIVE );
-\tCVAR_CREATE( "hud_st_size", "1", FCVAR_ARCHIVE );
-\tCVAR_CREATE( "hud_st_x", "0", FCVAR_ARCHIVE );
-\tCVAR_CREATE( "hud_st_y", "35", FCVAR_ARCHIVE );''')
+	CVAR_CREATE( "hud_hp_size", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_hp_x", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_hp_y", "100", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_am_size", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_am_x", "100", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_am_y", "100", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_st_size", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_st_x", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "hud_st_y", "35", FCVAR_ARCHIVE );''')
 
-# Menu "HUD settings"
-UI = ROOT / '3rdparty/mainui_cpp/menus'
-rows = [('hud_scale', 'Size', 0.6, 1.6, 0.05), ('hud_alpha', 'Background', 0, 255, 5),
-        ('hud_hue', 'Colour', 0, 360, 5), ('hud_offx', 'Side margin', 0, 20, 1),
-        ('hud_offy', 'Bottom/top margin', 0, 20, 1),
-        ('hud_speed', 'RGB speed', 0, 360, 10)]
-checks = [('hud_modern', 'Modern HUD'), ('hud_rainbow', 'RGB'), ('hud_stats', 'Stats panel'), ('hud_cs2', 'CS2 HUD')]
-init = []
-for i, (cvar, name, lo, hi, step) in enumerate(rows):
-    init.append(f's[{i}].SetNameAndStatus( "{name}", "{name}" ); s[{i}].Setup( {lo}, {hi}, {step} ); '
-                f's[{i}].LinkCvar( "{cvar}" ); s[{i}].bUpdateImmediately = true; '
-                f's[{i}].SetCoord( 360, {260 + i * 80} ); AddItem( s[{i}] );')
-for i, (cvar, name) in enumerate(checks):
-    init.append(f'c[{i}].SetNameAndStatus( "{name}", "{name}" ); c[{i}].LinkCvar( "{cvar}" ); '
-                f'c[{i}].bUpdateImmediately = true; c[{i}].SetCoord( 660, {260 + i * 60} ); AddItem( c[{i}] );')
-
-(UI / 'HudSettings.cpp').write_text('''#include "Framework.h"
-#include "PicButton.h"
-#include "Slider.h"
-#include "CheckBox.h"
-
-class CMenuHudSettings : public CMenuFramework
-{
-public:
-	CMenuHudSettings() : CMenuFramework( "CMenuHudSettings" ) { }
-private:
-	void _Init() override;
-	CMenuSlider s[6];
-	CMenuCheckBox c[4];
-};
-
-void CMenuHudSettings::_Init()
-{
-	AddButton( "Done", nullptr, PC_DONE, VoidCb( &CMenuHudSettings::Hide ) );
-	''' + '\n\t'.join(init) + '''
-}
-
-ADD_MENU( menu_hudsettings, CMenuHudSettings, UI_HudSettings_Menu );
-''')
-
-patch(MENU, r'class CMenuGameOptions', 'void UI_HudSettings_Menu( void );\n\n', after=False)
-patch(MENU, r'AddItem\( banner \);', '\n\tAddButton( "HUD settings", nullptr, PC_CUSTOMIZE, UI_HudSettings_Menu );')
-patch('cl_dll/hud.h', r'class CHudMoney[^{;]*\{', '\n\tfriend class CHudHealth;')
-patch('cl_dll/hud.h', r'friend class CHudSpectatorGui;(?=\s*public:\s*int Init[\s\S]{0,200}RoundTime)', '\n\tfriend class CHudHealth; // timer')
+patch('cl_dll/hud.h', r'class CHudMoney[^{;]*\{', '\n	friend class CHudHealth;')
+patch('cl_dll/hud.h', r'friend class CHudSpectatorGui;(?=\s*public:\s*int Init[\s\S]{0,200}RoundTime)', '\n	friend class CHudHealth; // timer')
 
 
-# ---- Menu utama baru + pilih map / mode ----
-FONT = '''#include "Framework.h"
-#include "Action.h"
-#include "font/FontManager.h"
-
-static void BigText( CMenuAction &a, HFont font, int size, int x, int y, int w )
-{
-	a.SetRect( x, y, w, size + 12 );
-	a.font = font;
-	a.charSize = size;
-}
-'''
-
-(UI / 'Main.cpp').write_text(FONT + r'''
-void UI_Play_Menu( void );
-void UI_GameOptions_Menu( void );
-void UI_Options_Menu( void );
-
-class CMenuMain : public CMenuFramework
-{
-public:
-	CMenuMain() : CMenuFramework( "CMenuMain" ) { }
-	bool KeyDown( int key ) override
-	{
-		if( UI::Key::IsEscape( key ))
-		{
-			if( CL_IsActive( )) UI_CloseMenu();
-			return true;
-		}
-		return CMenuFramework::KeyDown( key );
-	}
-	void Quit() { EngFuncs::ClientCmd( false, "quit\n" ); }
-private:
-	void _Init() override;
-	void _VidInit() override;
-	CMenuAction title, b[5];
-};
-
-void CMenuMain::_Init()
-{
-	const char *names[5] = { "RESUME", "PLAY", "GAME SETTINGS", "SETTINGS", "EXIT" };
-	title.szName = "COUNTER-STRIKE";
-	title.iFlags = QMF_INACTIVE | QMF_DROPSHADOW;
-	AddItem( title );
-	for( int i = 0; i < 5; i++ )
-	{
-		b[i].szName = names[i];
-		b[i].iFlags |= QMF_DROPSHADOW;
-		AddItem( b[i] );
-	}
-	b[0].onReleased = UI_CloseMenu;
-	b[1].onReleased = UI_Play_Menu;
-	b[2].onReleased = UI_GameOptions_Menu;
-	b[3].onReleased = UI_Options_Menu;
-	b[4].onReleased = VoidCb( &CMenuMain::Quit );
-}
-
-void CMenuMain::_VidInit()
-{
-	const HFont big = CFontBuilder( "Trebuchet MS", (int)( 56 * uiStatic.scaleY ), 900 ).Create();
-	BigText( title, big, 56, 72, 110, 800 );
-	for( int i = 0; i < 5; i++ )
-		BigText( b[i], big, 52, 72, 250 + i * 90, 600 );
-	b[0].SetVisibility( CL_IsActive( ));
-}
-
-ADD_MENU( menu_main, CMenuMain, UI_Main_Menu );
-
-static void UI_QuitNow_f( void ) { EngFuncs::ClientCmd( false, "quit\n" ); }
-ADD_COMMAND( menu_quit, UI_QuitNow_f );
-''')
-
-(UI / 'Play.cpp').write_text(FONT + r'''
-#define SHOWN 6
-
-class CMenuPlay : public CMenuFramework
-{
-public:
-	CMenuPlay() : CMenuFramework( "CMenuPlay" ), first( 0 ), sel( 0 ), mode( 0 ), bots( 9 ) { }
-	void Show() override { LoadMaps(); CMenuFramework::Show(); Refresh(); }
-private:
-	void _Init() override;
-	void _VidInit() override;
-	void LoadMaps();
-	void Refresh();
-	void Pick( void *p ) { sel = first + (int)(size_t)p; Refresh(); }
-	static void PickCb( CMenuBaseItem *self, void *p ) { ((CMenuPlay *)self->Parent())->Pick( p ); }
-	void More() { first += SHOWN; if( first >= maps.Count( )) first = 0; Refresh(); }
-	void Mode() { mode = ( mode + 1 ) % 3; Refresh(); }
-	void Bots() { bots = ( bots + 2 ) % 21; Refresh(); }
-	void Start();
-	void Back() { Hide(); }
-
-	CUtlVector<CUtlString> maps;
-	int first, sel, mode, bots;
-	char modeText[32], botText[32];
-	CMenuAction map[SHOWN], more, modeBtn, botBtn, start, back;
-};
-
-void CMenuPlay::LoadMaps()
-{
-	maps.RemoveAll();
-	char *file = NULL;
-	if( !EngFuncs::CreateMapsList( true ) || !( file = (char *)EngFuncs::COM_LoadFile( "maps.lst", NULL )))
-		return;
-	char token[1024];
-	char *p = file;
-	// maps.lst: nama map diikuti keterangan
-	while(( p = EngFuncs::COM_ParseFile( p, token, sizeof( token ))) != NULL )
-	{
-		maps.AddToTail( CUtlString( token ));
-		if(( p = EngFuncs::COM_ParseFile( p, token, sizeof( token ))) == NULL ) break;
-	}
-	EngFuncs::COM_FreeFile( file );
-	if( sel >= maps.Count( )) sel = first = 0;
-}
-
-void CMenuPlay::Refresh()
-{
-	static const char *modes[3] = { "DEFUSE", "TEAM DEATHMATCH", "DEATHMATCH" };
-	for( int i = 0; i < SHOWN; i++ )
-	{
-		const int n = first + i;
-		map[i].szName = n < maps.Count() ? maps[n].String() : "-";
-		map[i].colorBase = n == sel ? PackRGB( 255, 80, 110 ) : PackRGB( 230, 230, 230 );
-	}
-	snprintf( modeText, sizeof( modeText ), "MODE: %s", modes[mode] );
-	snprintf( botText, sizeof( botText ), "BOTS: %d", bots );
-	modeBtn.szName = modeText;
-	botBtn.szName = botText;
-}
-
-void CMenuPlay::_Init()
-{
-	for( int i = 0; i < SHOWN; i++ )
-	{
-		map[i].szName = "-";
-		map[i].onReleased = PickCb;
-		map[i].onReleased.pExtra = (void *)(size_t)i;
-		AddItem( map[i] );
-	}
-	more.szName = "MORE MAPS >";
-	more.onReleased = VoidCb( &CMenuPlay::More );
-	modeBtn.onReleased = VoidCb( &CMenuPlay::Mode );
-	botBtn.onReleased = VoidCb( &CMenuPlay::Bots );
-	start.szName = "START";
-	start.onReleased = VoidCb( &CMenuPlay::Start );
-	back.szName = "BACK";
-	back.onReleased = VoidCb( &CMenuPlay::Back );
-	AddItem( more ); AddItem( modeBtn ); AddItem( botBtn ); AddItem( start ); AddItem( back );
-}
-
-void CMenuPlay::_VidInit()
-{
-	const HFont f = CFontBuilder( "Trebuchet MS", (int)( 44 * uiStatic.scaleY ), 900 ).Create();
-	for( int i = 0; i < SHOWN; i++ )
-		BigText( map[i], f, 40, 72, 160 + i * 70, 420 );
-	BigText( more, f, 36, 72, 600, 420 );
-	BigText( modeBtn, f, 40, 530, 160, 480 );
-	BigText( botBtn, f, 40, 530, 250, 480 );
-	BigText( start, f, 56, 530, 420, 300 );
-	BigText( back, f, 36, 530, 600, 300 );
-}
-
-void CMenuPlay::Start()
-{
-	if( sel >= maps.Count() || !EngFuncs::IsMapValid( maps[sel].String( )))
-		return;
-	if( EngFuncs::GetCvarFloat( "host_serverstate" ))
-		EngFuncs::HostEndGame( "starting new server" );
-	EngFuncs::CvarSetValue( "deathmatch", 1.0f );
-
-	char name[256], cmd[1024];
-	Com_EscapeCommand( name, maps[sel].String(), sizeof( name ));
-	snprintf( cmd, sizeof( cmd ), "disconnect;menu_connectionprogress localserver;wait;wait;wait;maxplayers 32;latch;map %s\n", name );
-	EngFuncs::ClientCmd( false, cmd );
-
-	// cvar mode hanya wujud selepas map dimuatkan
-	const bool dm = mode != 0;
-	for( int i = 0; i < 30; i++ )
-		EngFuncs::ClientCmd( false, "wait\n" );
-	snprintf( cmd, sizeof( cmd ),
-		"mp_round_infinite %d;mp_freeforall %d;mp_forcerespawn %d;mp_randomspawn %d;"
-		"mp_respawn_immunitytime %d;mp_buy_anywhere %d;mp_freezetime %d;mp_autoteambalance 1;"
-		"yb_quota_mode normal;yb_quota %d;sv_restart 1\n",
-		dm, mode == 2, dm ? 2 : 0, dm, dm ? 2 : 0, dm, dm ? 0 : 6, bots );
-	EngFuncs::ClientCmd( false, cmd );
-}
-
-ADD_MENU( menu_play, CMenuPlay, UI_Play_Menu );
-''')
-
-
-# ---- Bunnyhop (auto lompat, tiada slow, tambah laju) ----
+# ---- Bunnyhop stays optional and only on a local ReGameDLL server ----
 BOOST = '''
 		pmove->fuser2 = 0;
 		const float spd = sqrt( pmove->velocity[0] * pmove->velocity[0] + pmove->velocity[1] * pmove->velocity[1] );
@@ -373,7 +72,6 @@ BOOST = '''
 			pmove->velocity[1] *= 1.08f;
 		}'''
 
-# server
 patch('3rdparty/ReGameDLL_CS/regamedll/pm_shared/pm_shared.cpp', r'pmove->fuser2 = 1315\.789429[^;]*;', '''
 #ifdef REGAMEDLL_ADD
 	if( sv_autobunnyhopping.value > 0.0 )
@@ -381,7 +79,6 @@ patch('3rdparty/ReGameDLL_CS/regamedll/pm_shared/pm_shared.cpp', r'pmove->fuser2
 	}
 #endif''')
 
-# client (prediction mesti sama dengan server)
 PM = 'pm_shared/pm_shared.cpp'
 patch(PM, r'void PM_PreventMegaBunnyJumping\(\)', 'int CL_Bhop( void );\n\n', after=False)
 patch(PM, r"// don't pogo stick\s*if \(pmove->oldbuttons & IN_JUMP", ' && !CL_Bhop()')
@@ -398,57 +95,115 @@ patch('cl_dll/hud.cpp', r'void CHud\s*::\s*Init\(\s*void\s*\)', '''int CL_Bhop( 
 
 ''', after=False)
 
-# ---- Duit tak habis (TDM / DM) ----
-patch('cl_dll/hud.cpp', r'default_fov\s*=\s*CVAR_CREATE\([^;]*;', '''
-	CVAR_CREATE( "mp_infinite_money", "0", 0 );''')
-patch('3rdparty/ReGameDLL_CS/regamedll/dlls/player.cpp', r'(?=m_iAccount \+= amount;)', '''if( CVAR_GET_FLOAT( "mp_infinite_money" ) > 0.0f )
-	{
-		m_iAccount = maxmoney.value;
-		amount = 0;
-	}
 
-	''')
-
-# ---- Butang BHOP + setting mode dalam menu Play ----
-PLAY = '3rdparty/mainui_cpp/menus/Play.cpp'
-patch(PLAY, r'bots\( 9 \)', ', bhop( 1 )')
-patch(PLAY, r'void Back\(\) \{ Hide\(\); \}', '\n\tvoid Bhop() { bhop = !bhop; Refresh(); }\n\tint bhop;\n\tCMenuAction bhopBtn;')
-patch(PLAY, r'botBtn\.szName = botText;', '\n\tbhopBtn.szName = bhop ? "BHOP: ON" : "BHOP: OFF";')
-patch(PLAY, r'AddItem\( back \);', '\n\tbhopBtn.onReleased = VoidCb( &CMenuPlay::Bhop );\n\tAddItem( bhopBtn );')
-patch(PLAY, r'BigText\( botBtn[^;]*;', '\n\tBigText( bhopBtn, f, 40, 530, 330, 480 );')
-patch(PLAY, r'(?=EngFuncs::ClientCmd\( false, cmd \);\s*\}\s*ADD_MENU)', '''EngFuncs::ClientCmd( false, cmd );
-	snprintf( cmd, sizeof( cmd ),
-		"mp_infinite_money %d;mp_buytime %s;mp_startmoney %d;"
-		"sv_autobunnyhopping %d;sv_enablebunnyhopping %d;sv_airaccelerate %d;sv_restart 1\\n",
-		dm, dm ? "-1" : "1.5", dm ? 16000 : 800, bhop, bhop, bhop ? 100 : 10 );
-	''')
-
-# ---- Menu Post FX ----
-fx = [('r_bloom', 'Bloom', 0, 1), ('r_contrast', 'Contrast', 0, 1),
-      ('r_vignette', 'Vignette', 0, 1), ('r_motionblur', 'Motion blur', 0, 0.9)]
-init = [f's[{i}].SetNameAndStatus( "{n}", "{n}" ); s[{i}].Setup( {lo}, {hi}, 0.05 ); '
-        f's[{i}].LinkCvar( "{c}" ); s[{i}].bUpdateImmediately = true; '
-        f's[{i}].SetCoord( 360, {260 + i * 90} ); AddItem( s[{i}] );' for i, (c, n, lo, hi) in enumerate(fx)]
-(UI / 'PostFx.cpp').write_text('''#include "Framework.h"
+# ---- In-game Csdroid settings, stock menu style ----
+UI = ROOT / '3rdparty/mainui_cpp/menus'
+(UI / 'CsdroidSettings.cpp').write_text(r'''#include "Framework.h"
 #include "PicButton.h"
 #include "Slider.h"
+#include "CheckBox.h"
+#include "TabView.h"
 
-class CMenuPostFx : public CMenuFramework
-{
-public:
-	CMenuPostFx() : CMenuFramework( "CMenuPostFx" ) { }
-private:
-	void _Init() override;
-	CMenuSlider s[4];
+static const char *g_saveCvars[] = {
+	"cl_mobile_scale", "cl_vfov", "cl_fov", "viewmodel_fov",
+	"cl_viewmodel_shift_x", "cl_viewmodel_shift_y", "cl_viewmodel_shift_z",
+	"cl_keep_loadout", "csdroid_mode",
+	"cl_tracer", "cl_tracer_width", "cl_tracer_life", "cl_tracer_alpha",
+	"cl_weather_fx", "cl_weather_type", "cl_weather_density", "cl_weather_speed", "cl_weather_wind", "cl_weather_cycle",
+	"cl_recoil_scale", "cl_recoil_recover",
+	"r_postfx", "r_bloom", "r_motionblur", "r_tonemap", "r_exposure", "r_contrast", "r_saturation", "r_fisheye",
+	"hud_modern", "hud_scale", "hud_cs2",
+	"cl_player_skins"
 };
 
-void CMenuPostFx::_Init()
+static void SaveGameSettings()
 {
-	AddButton( "Done", nullptr, PC_DONE, VoidCb( &CMenuPostFx::Hide ) );
-	''' + '\n\t'.join(init) + '''
+	char buf[4096];
+	int len = 0;
+	len += snprintf( buf + len, sizeof( buf ) - len, "// Csdroid settings\n" );
+	for( size_t i = 0; i < sizeof( g_saveCvars ) / sizeof( g_saveCvars[0] ); i++ )
+	{
+		const char *value = EngFuncs::GetCvarString( g_saveCvars[i] );
+		len += snprintf( buf + len, sizeof( buf ) - len, "%s \"%s\"\n", g_saveCvars[i], value ? value : "" );
+		if( len >= (int)sizeof( buf ) - 80 )
+			break;
+	}
+	EngFuncs::COM_SaveFile( "gamesettings.cfg", buf, len );
+	EngFuncs::ClientCmd( false, "host_writeconfig\n" );
 }
 
-ADD_MENU( menu_postfx, CMenuPostFx, UI_PostFx_Menu );
+class CMenuCsdroidSettings : public CMenuFramework
+{
+public:
+	CMenuCsdroidSettings() : CMenuFramework( "CMenuCsdroidSettings" ) { }
+	void SaveAndClose()
+	{
+		SaveGameSettings();
+		Hide();
+	}
+private:
+	void _Init() override;
+	CMenuSlider s[16];
+	CMenuCheckBox c[10];
+};
+
+static void AddSlider( CMenuCsdroidSettings *menu, CMenuSlider &s, const char *name, const char *cvar,
+	float lo, float hi, float step, int x, int y )
+{
+	s.SetNameAndStatus( name, name );
+	s.Setup( lo, hi, step );
+	s.LinkCvar( cvar );
+	s.bUpdateImmediately = true;
+	s.SetCoord( x, y );
+	menu->AddItem( s );
+}
+
+static void AddCheck( CMenuCsdroidSettings *menu, CMenuCheckBox &c, const char *name, const char *cvar, int x, int y )
+{
+	c.SetNameAndStatus( name, name );
+	c.LinkCvar( cvar );
+	c.bUpdateImmediately = true;
+	c.SetCoord( x, y );
+	menu->AddItem( c );
+}
+
+void CMenuCsdroidSettings::_Init()
+{
+	AddButton( "Done", nullptr, PC_DONE, VoidCb( &CMenuCsdroidSettings::SaveAndClose ) );
+
+	AddCheck( this, c[0], "Mobile scale", "cl_mobile_scale", 80, 140 );
+	AddSlider( this, s[0], "Vertical FOV", "cl_vfov", 60, 100, 1, 80, 190 );
+	AddSlider( this, s[1], "Horizontal FOV (0 = auto)", "cl_fov", 0, 120, 1, 80, 250 );
+	AddSlider( this, s[2], "Weapon FOV", "viewmodel_fov", 50, 100, 1, 80, 310 );
+	AddSlider( this, s[3], "Weapon shift Z", "cl_viewmodel_shift_z", -8, 8, 0.5, 80, 370 );
+
+	AddCheck( this, c[1], "Keep loadout on respawn", "cl_keep_loadout", 80, 440 );
+	AddSlider( this, s[4], "Recoil strength", "cl_recoil_scale", 0.2, 1.5, 0.05, 80, 490 );
+	AddSlider( this, s[5], "Recoil recovery", "cl_recoil_recover", 0.5, 3.0, 0.05, 80, 550 );
+
+	AddCheck( this, c[2], "Bullet tracers", "cl_tracer", 520, 140 );
+	AddSlider( this, s[6], "Tracer width", "cl_tracer_width", 0.2, 3.0, 0.1, 520, 190 );
+	AddSlider( this, s[7], "Tracer life", "cl_tracer_life", 0.02, 0.3, 0.01, 520, 250 );
+
+	AddCheck( this, c[3], "Weather", "cl_weather_fx", 520, 320 );
+	AddSlider( this, s[8], "Weather type 0-3", "cl_weather_type", 0, 3, 1, 520, 370 );
+	AddSlider( this, s[9], "Weather density", "cl_weather_density", 0, 96, 4, 520, 430 );
+	AddSlider( this, s[10], "Weather speed", "cl_weather_speed", 0.2, 3.0, 0.1, 520, 490 );
+	AddCheck( this, c[4], "Weather cycle", "cl_weather_cycle", 520, 550 );
+
+	AddCheck( this, c[5], "Post FX", "r_postfx", 80, 620 );
+	AddSlider( this, s[11], "Bloom", "r_bloom", 0, 1, 0.05, 280, 620 );
+	AddSlider( this, s[12], "Motion blur", "r_motionblur", 0, 0.6, 0.05, 480, 620 );
+	AddSlider( this, s[13], "Fisheye", "r_fisheye", 0, 0.6, 0.05, 680, 620 );
+	AddSlider( this, s[14], "Exposure", "r_exposure", -1, 1, 0.05, 280, 680 );
+	AddSlider( this, s[15], "Saturation", "r_saturation", 0, 2, 0.05, 480, 680 );
+	AddCheck( this, c[6], "Tonemap", "r_tonemap", 680, 680 );
+}
+
+ADD_MENU( menu_csdroid, CMenuCsdroidSettings, UI_CsdroidSettings_Menu );
 ''')
-patch(MENU, r'class CMenuGameOptions', 'void UI_PostFx_Menu( void );\n', after=False)
-patch(MENU, r'AddItem\( banner \);', '\n\tAddButton( "Post FX", nullptr, PC_CUSTOMIZE, UI_PostFx_Menu );')
+
+patch('3rdparty/mainui_cpp/menus/Configuration.cpp', r'class CMenuOptions', 'void UI_CsdroidSettings_Menu( void );\n\n', after=False)
+patch('3rdparty/mainui_cpp/menus/Configuration.cpp', r'AddButton\( L\( "GameUI_Video" \)',
+      '\tAddButton( "Csdroid settings", "FOV, recoil, weather, tracers and effects.", PC_CUSTOMIZE, UI_CsdroidSettings_Menu, QMF_NOTIFY );\n\t',
+      after=False)

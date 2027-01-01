@@ -16,6 +16,7 @@
 // Big thanks to Chicken Fortress developers
 // for this code.
 #include <assert.h>
+#include "loadout.h"
 #include "hud.h"
 #include "cl_util.h"
 #include "const.h"
@@ -866,6 +867,10 @@ int CGameStudioModelRenderer::_StudioDrawPlayer(int flags, entity_state_t *pplay
 	{
 		m_pRenderModel = IEngineStudio.SetupPlayerModel( m_nPlayerIndex );
 	}
+
+	model_t *customModel = Loadout_PlayerModel( pExtra->teamnumber );
+	if( customModel )
+		m_pRenderModel = customModel;
 
 	if( !m_pRenderModel )
 	{

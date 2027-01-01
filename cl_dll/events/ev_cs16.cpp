@@ -41,6 +41,7 @@
 #include "pm_shared.h"
 #include "com_weapons.h"
 #include "draw_util.h"
+#include "fx_custom.h"
 
 extern float g_flRoundTime;
 
@@ -245,7 +246,6 @@ void EV_HLDM_GunshotDecalTrace( pmtrace_t *pTrace, char *decalName, char chTextu
 	physent_t *pe;
 
 	gEngfuncs.pEfxAPI->R_BulletImpactParticles( pTrace->endpos );
-
 
 	iRand = Com_RandomLong(0,0x7FFF);
 	if ( iRand < (0x7fff/2) )// not every bullet makes a sound.
@@ -632,6 +632,10 @@ void EV_HLDM_FireBullets(int idx,
 			gEngfuncs.pEventAPI->EV_PlayerTrace( vecShotSrc, vecEnd, 0, -1, &tr );
 
 			float flCurrentDistance = tr.fraction * flDistance;
+
+			// first segment only: muzzle tracer to the real impact point
+			if( vecShotSrc == Vector( vecSrc ))
+				FX_Tracer( idx, vecSrc, tr.endpos, right );
 
 			if( flCurrentDistance == 0.0f )
 			{
