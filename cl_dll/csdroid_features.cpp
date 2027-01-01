@@ -11,6 +11,9 @@
 #include <math.h>
 #include "triangleapi.h"
 #include "render_api.h"
+#include "../pm_shared/pm_materials.h"
+#include <dirent.h>
+#include <sys/stat.h>
 
 extern render_api_t gRenderAPI;
 
@@ -40,6 +43,125 @@ static void LoadMapTexture( void )
 		snprintf( path, sizeof( path ), "overviews/%s.tga", map );
 		g_mapTex = gRenderAPI.GL_LoadTexture( path, NULL, 0, 0 );
 	}
+}
+
+struct ImpactBit
+{
+	float x, y, z, vx, vy, vz, life;
+	int r, g, b;
+};
+static ImpactBit g_bits[24];
+static int g_bitCount;
+
+static const char *MaterialName( int texture )
+{
+	switch( texture )
+	{
+	case CHAR_TEX_DIRT: return "dirt";
+	case CHAR_TEX_METAL: case CHAR_TEX_VENT: case CHAR_TEX_GRATE: return "metal";
+	case CHAR_TEX_WOOD: return "wood";
+	case CHAR_TEX_CONCRETE: case CHAR_TEX_TILE: return "concrete";
+	case CHAR_TEX_GLASS: case CHAR_TEX_COMPUTER: return "glass";
+	case CHAR_TEX_SLOSH: return "water";
+	case CHAR_TEX_FLESH: return "flesh";
+	default: return "concrete";
+	}
+}
+
+void Csdroid_Impact( int texture, const float *origin )
+{
+	if( !origin )
+		return;
+	const char *mat = MaterialName( texture );
+	char toggle[40];
+	snprintf( toggle, sizeof( toggle ), "cl_impact_%s", mat );
+	int goreOff = texture == CHAR_TEX_FLESH && CVAR_GET_FLOAT( "violence_hblood" ) == 0.0f;
+	if( !goreOff && CVAR_GET_FLOAT( "cl_impact" ) != 0.0f && CVAR_GET_FLOAT( toggle ) != 0.0f )
+	{
+		int count = (int)CVAR_GET_FLOAT( "cl_impact_count" );
+		if( count < 1 ) count = 1;
+		if( count > 6 ) count = 6;
+		for( int i = 0; i < count && g_bitCount < 24; i++ )
+		{
+			ImpactBit &bit = g_bits[g_bitCount++];
+			bit.x = origin[0];
+			bit.y = origin[1];
+			bit.z = origin[2];
+			bit.vx = gEngfuncs.pfnRandomFloat( -40, 40 );
+			bit.vy = gEngfuncs.pfnRandomFloat( -40, 40 );
+			bit.vz = gEngfuncs.pfnRandomFloat( 20, 80 );
+			bit.life = CVAR_GET_FLOAT( "cl_impact_life" );
+			bit.r = texture == CHAR_TEX_FLESH ? 120 : 160;
+			bit.g = texture == CHAR_TEX_FLESH ? 20 : 140;
+			bit.b = texture == CHAR_TEX_METAL ? 80 : 90;
+		}
+	}
+
+	if( CVAR_GET_FLOAT( "cl_impact_sound" ) == 0.0f )
+		return;
+	const char *base = CVAR_GET_STRING( "cl_impact_sound_dir" );
+	char folderCvar[48];
+	snprintf( folderCvar, sizeof( folderCvar ), "cl_impact_sound_dir_%s", mat );
+	const char *specific = CVAR_GET_STRING( folderCvar );
+	const char *folder = ( specific && specific[0] ) ? specific : base;
+	if( !folder || !folder[0] )
+		return;
+	const char *game = gEngfuncs.pfnGetGameDirectory();
+	char dir[260];
+	snprintf( dir, sizeof( dir ), "%s/sound/%s/%s", game && game[0] ? game : "cstrike", folder, specific && specific[0] ? "" : mat );
+	if( specific && specific[0] )
+		snprintf( dir, sizeof( dir ), "%s/sound/%s", game && game[0] ? game : "cstrike", specific );
+	DIR *d = opendir( dir );
+	if( !d )
+		return;
+	char names[8][64];
+	int n = 0;
+	while( dirent *ent = readdir( d ) )
+	{
+		int len = (int)strlen( ent->d_name );
+		if( len > 4 && !strcasecmp( ent->d_name + len - 4, ".wav" ) && n < 8 )
+			strncpy( names[n++], ent->d_name, 63 );
+	}
+	closedir( d );
+	if( !n )
+		return;
+	char sound[128];
+	const char *pick = names[ rand() % n ];
+	if( specific && specific[0] )
+		snprintf( sound, sizeof( sound ), "%s/%s", specific, pick );
+	else
+		snprintf( sound, sizeof( sound ), "%s/%s/%s", folder, mat, pick );
+	gEngfuncs.pfnPlaySoundByNameAtLocation( sound, 0.8f, (float *)origin );
+}
+
+static void DrawImpacts( void )
+{
+	if( g_bitCount <= 0 )
+		return;
+	float gravity = CVAR_GET_FLOAT( "cl_impact_gravity" );
+	float size = CVAR_GET_FLOAT( "cl_impact_size" );
+	if( size < 0.4f ) size = 0.4f;
+	gEngfuncs.pTriAPI->RenderMode( kRenderTransAdd );
+	gEngfuncs.pTriAPI->Begin( TRI_LINES );
+	for( int i = 0; i < g_bitCount; )
+	{
+		ImpactBit &bit = g_bits[i];
+		bit.life -= 0.02f;
+		bit.vz -= gravity * 0.02f;
+		bit.x += bit.vx * 0.02f;
+		bit.y += bit.vy * 0.02f;
+		bit.z += bit.vz * 0.02f;
+		if( bit.life <= 0.0f )
+		{
+			g_bits[i] = g_bits[--g_bitCount];
+			continue;
+		}
+		gEngfuncs.pTriAPI->Color4f( bit.r / 255.0f, bit.g / 255.0f, bit.b / 255.0f, 0.8f );
+		gEngfuncs.pTriAPI->Vertex3f( bit.x, bit.y, bit.z );
+		gEngfuncs.pTriAPI->Vertex3f( bit.x, bit.y, bit.z + size );
+		i++;
+	}
+	gEngfuncs.pTriAPI->End();
 }
 
 static void DrawMinimap( void )
@@ -112,6 +234,8 @@ static void DrawMinimap( void )
 #include <stdlib.h>
 #include <stdio.h>
 #include <sys/stat.h>
+#include <dirent.h>
+#include "pm_materials.h"
 
 extern engine_studio_api_t IEngineStudio;
 
@@ -177,9 +301,11 @@ int Csdroid_ConsumeWallbang( void )
 static void CmdAdsDown( void );
 static void CmdAdsUp( void );
 static void EnsureIronDir( void );
+static void EnsureImpactDirs( void );
 static int g_ads;
 static float g_adsBlend;
 static void DrawCrosshairShape( void );
+static void DrawImpacts( void );
 
 void CsdroidFeatures_Init( void )
 {
@@ -240,6 +366,30 @@ void CsdroidFeatures_Init( void )
 	CVAR_CREATE( "cl_minimap_mode", "1", FCVAR_ARCHIVE );
 	CVAR_CREATE( "cl_minimap_enemies", "0", FCVAR_ARCHIVE );
 	CVAR_CREATE( "cl_minimap_icon_size", "4", FCVAR_ARCHIVE );
+
+	CVAR_CREATE( "cl_impact", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_impact_count", "3", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_impact_size", "2", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_impact_life", "0.35", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_impact_gravity", "400", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_impact_dirt", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_impact_metal", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_impact_wood", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_impact_concrete", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_impact_glass", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_impact_water", "1", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_impact_flesh", "1", FCVAR_ARCHIVE );
+
+	CVAR_CREATE( "cl_impact_sound", "0", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_impact_sound_dir", "csdroid/impact", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_impact_sound_dir_dirt", "", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_impact_sound_dir_metal", "", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_impact_sound_dir_wood", "", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_impact_sound_dir_concrete", "", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_impact_sound_dir_glass", "", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_impact_sound_dir_water", "", FCVAR_ARCHIVE );
+	CVAR_CREATE( "cl_impact_sound_dir_flesh", "", FCVAR_ARCHIVE );
+	EnsureImpactDirs();
 }
 
 void CsdroidFeatures_Draw( void )
@@ -247,6 +397,7 @@ void CsdroidFeatures_Draw( void )
 	if( Csdroid_CustomCrosshair() && !g_iUser1 )
 		DrawCrosshairShape();
 	DrawMinimap();
+	DrawImpacts();
 }
 
 void CsdroidFeatures_Frame( float flTime )
@@ -312,6 +463,22 @@ static void CmdAdsUp( void )
 {
 	if( CVAR_GET_FLOAT( "cl_ads_hold" ) != 0.0f )
 		SetAds( 0 );
+}
+
+static void EnsureImpactDirs( void )
+{
+	const char *game = gEngfuncs.pfnGetGameDirectory();
+	const char *mats[] = { "dirt", "metal", "wood", "concrete", "glass", "water", "flesh" };
+	char path[260];
+	snprintf( path, sizeof( path ), "%s/sound/csdroid", game && game[0] ? game : "cstrike" );
+	mkdir( path, 0755 );
+	snprintf( path, sizeof( path ), "%s/sound/csdroid/impact", game && game[0] ? game : "cstrike" );
+	mkdir( path, 0755 );
+	for( int i = 0; i < 7; i++ )
+	{
+		snprintf( path, sizeof( path ), "%s/sound/csdroid/impact/%s", game && game[0] ? game : "cstrike", mats[i] );
+		mkdir( path, 0755 );
+	}
 }
 
 static void EnsureIronDir( void )

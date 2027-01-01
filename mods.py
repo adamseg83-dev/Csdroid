@@ -127,7 +127,10 @@ static const char *g_saveCvars[] = {
 	"cl_xh_dot", "cl_xh_dot_size",
 	"cl_minimap", "cl_minimap_size", "cl_minimap_shape", "cl_minimap_pos", "cl_minimap_x", "cl_minimap_y",
 	"cl_minimap_zoom", "cl_minimap_rotate", "cl_minimap_alpha", "cl_minimap_mode", "cl_minimap_enemies",
-	"cl_minimap_icon_size"
+	"cl_minimap_icon_size",
+	"cl_impact", "cl_impact_count", "cl_impact_size", "cl_impact_life", "cl_impact_gravity",
+	"cl_impact_dirt", "cl_impact_metal", "cl_impact_wood", "cl_impact_concrete",
+	"cl_impact_glass", "cl_impact_water", "cl_impact_flesh"
 };
 
 static void SaveGameSettings()
@@ -157,8 +160,8 @@ public:
 	}
 private:
 	void _Init() override;
-	CMenuSlider s[48];
-	CMenuCheckBox c[23];
+	CMenuSlider s[52];
+	CMenuCheckBox c[31];
 };
 
 static void AddSlider( CMenuCsdroidSettings *menu, CMenuSlider &s, const char *name, const char *cvar,
@@ -250,6 +253,16 @@ void CMenuCsdroidSettings::_Init()
 	AddCheck( this, c[22], "Show enemies always", "cl_minimap_enemies", 280, 1280 );
 	AddSlider( this, s[39], "Minimap alpha", "cl_minimap_alpha", 20, 255, 5, 480, 1280 );
 	AddSlider( this, s[40], "Minimap mode 0-2", "cl_minimap_mode", 0, 2, 1, 680, 1280 );
+	AddCheck( this, c[23], "Impact particles", "cl_impact", 80, 1340 );
+	AddSlider( this, s[41], "Impact count", "cl_impact_count", 1, 6, 1, 280, 1340 );
+	AddSlider( this, s[42], "Impact life", "cl_impact_life", 0.1, 1.0, 0.05, 480, 1340 );
+	AddCheck( this, c[24], "Dirt bits", "cl_impact_dirt", 80, 1400 );
+	AddCheck( this, c[25], "Metal bits", "cl_impact_metal", 220, 1400 );
+	AddCheck( this, c[26], "Wood bits", "cl_impact_wood", 360, 1400 );
+	AddCheck( this, c[27], "Concrete bits", "cl_impact_concrete", 500, 1400 );
+	AddCheck( this, c[28], "Glass bits", "cl_impact_glass", 680, 1400 );
+	AddCheck( this, c[29], "Water bits", "cl_impact_water", 80, 1460 );
+	AddCheck( this, c[30], "Flesh bits", "cl_impact_flesh", 220, 1460 );
 }
 
 ADD_MENU( menu_csdroid, CMenuCsdroidSettings, UI_CsdroidSettings_Menu );

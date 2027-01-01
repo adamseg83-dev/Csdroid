@@ -651,6 +651,7 @@ void EV_HLDM_FireBullets(int idx,
 			char cTextureType = EV_HLDM_PlayTextureSound(idx, &tr, vecShotSrc, vecEnd, iBulletType, isSky );
 			if( penetrated && EV_IsLocal( idx ) )
 				Csdroid_NotePenetration();
+			Csdroid_Impact( cTextureType, tr.endpos );
 			bool bSparks = true;
 			int r_smoke, g_smoke, b_smoke;
 			r_smoke = g_smoke = b_smoke = 40;
