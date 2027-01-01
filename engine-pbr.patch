@@ -131,7 +131,7 @@ diff --git a/ref/gl/gl_pbr.c b/ref/gl/gl_pbr.c
 new file mode 100644
 --- /dev/null
 +++ b/ref/gl/gl_pbr.c
-@@ -0,0 +1,336 @@
+@@ -0,0 +1,387 @@
 +/*
 +gl_pbr.c - lightweight model-only PBR-style lighting
 +*/
@@ -170,6 +170,56 @@ new file mode 100644
 +static int u_base, u_normal, u_spec, u_rough, u_emit;
 +static int u_spec_amt, u_normal_amt, u_ambient, u_emissive, u_light;
 +static qboolean pbr_mesh;
++
++// Android GLES renderers export neither the desktop ARB names nor, for NanoGL,
++// any shader entry points. Resolve them at runtime and stay on the stock path
++// when the active renderer has no shader support.
++static GLhandleARB (*pbrCreateShader)( GLenum );
++static void (*pbrShaderSource)( GLhandleARB, GLsizei, const GLcharARB **, const GLint * );
++static void (*pbrCompileShader)( GLhandleARB );
++static void (*pbrGetShaderiv)( GLhandleARB, GLenum, GLint * );
++static void (*pbrDeleteShader)( GLhandleARB );
++static GLhandleARB (*pbrCreateProgram)( void );
++static void (*pbrAttachShader)( GLhandleARB, GLhandleARB );
++static void (*pbrLinkProgram)( GLhandleARB );
++static void (*pbrGetProgramiv)( GLhandleARB, GLenum, GLint * );
++static void (*pbrUseProgram)( GLhandleARB );
++static GLint (*pbrGetUniformLocation)( GLhandleARB, const GLcharARB * );
++static void (*pbrUniform1i)( GLint, GLint );
++static void (*pbrUniform1f)( GLint, GLfloat );
++static void (*pbrUniform3f)( GLint, GLfloat, GLfloat, GLfloat );
++
++static void *R_PbrProc( const char *gles_name, const char *arb_name )
++{
++	void *proc = GL_GetProcAddress( gles_name );
++
++	if( !proc && arb_name )
++		proc = GL_GetProcAddress( arb_name );
++	return proc;
++}
++
++static qboolean R_PbrLoadProcs( void )
++{
++	pbrCreateShader = R_PbrProc( "glCreateShader", "glCreateShaderObjectARB" );
++	pbrShaderSource = R_PbrProc( "glShaderSource", "glShaderSourceARB" );
++	pbrCompileShader = R_PbrProc( "glCompileShader", "glCompileShaderARB" );
++	pbrGetShaderiv = R_PbrProc( "glGetShaderiv", "glGetObjectParameterivARB" );
++	pbrDeleteShader = R_PbrProc( "glDeleteShader", "glDeleteObjectARB" );
++	pbrCreateProgram = R_PbrProc( "glCreateProgram", "glCreateProgramObjectARB" );
++	pbrAttachShader = R_PbrProc( "glAttachShader", "glAttachObjectARB" );
++	pbrLinkProgram = R_PbrProc( "glLinkProgram", "glLinkProgramARB" );
++	pbrGetProgramiv = R_PbrProc( "glGetProgramiv", "glGetObjectParameterivARB" );
++	pbrUseProgram = R_PbrProc( "glUseProgram", "glUseProgramObjectARB" );
++	pbrGetUniformLocation = R_PbrProc( "glGetUniformLocation", "glGetUniformLocationARB" );
++	pbrUniform1i = R_PbrProc( "glUniform1i", "glUniform1iARB" );
++	pbrUniform1f = R_PbrProc( "glUniform1f", "glUniform1fARB" );
++	pbrUniform3f = R_PbrProc( "glUniform3f", "glUniform3fARB" );
++
++	return pbrCreateShader && pbrShaderSource && pbrCompileShader && pbrGetShaderiv
++		&& pbrDeleteShader && pbrCreateProgram && pbrAttachShader && pbrLinkProgram
++		&& pbrGetProgramiv && pbrUseProgram && pbrGetUniformLocation
++		&& pbrUniform1i && pbrUniform1f && pbrUniform3f;
++}
 +
 +static const char *pbr_vs =
 +	"varying vec2 v_uv;\n"
@@ -225,15 +275,15 @@ new file mode 100644
 +
 +static int R_PbrCompile( unsigned int type, const char *src )
 +{
-+	int shader = pglCreateShaderObjectARB( type );
++	int shader = pbrCreateShader( type );
 +	int ok = 0;
 +
-+	pglShaderSourceARB( shader, 1, &src, NULL );
-+	pglCompileShaderARB( shader );
-+	pglGetObjectParameterivARB( shader, GL_OBJECT_COMPILE_STATUS_ARB, &ok );
++	pbrShaderSource( shader, 1, &src, NULL );
++	pbrCompileShader( shader );
++	pbrGetShaderiv( shader, GL_OBJECT_COMPILE_STATUS_ARB, &ok );
 +	if( !ok )
 +	{
-+		pglDeleteObjectARB( shader );
++		pbrDeleteShader( shader );
 +		return 0;
 +	}
 +	return shader;
@@ -247,9 +297,10 @@ new file mode 100644
 +		return true;
 +	if( pbr_failed )
 +		return false;
-+	if( !pglCreateShaderObjectARB || !pglUseProgramObjectARB || !pglGetUniformLocationARB )
++	if( !R_PbrLoadProcs() )
 +	{
 +		pbr_failed = true;
++		gEngfuncs.Con_Printf( S_WARN "PBR shader entry points unavailable, using the stock model renderer\n" );
 +		return false;
 +	}
 +
@@ -262,32 +313,32 @@ new file mode 100644
 +		return false;
 +	}
 +
-+	pbr_program = pglCreateProgramObjectARB();
-+	pglAttachObjectARB( pbr_program, vs );
-+	pglAttachObjectARB( pbr_program, fs );
-+	pglLinkProgramARB( pbr_program );
-+	pglGetObjectParameterivARB( pbr_program, GL_OBJECT_LINK_STATUS_ARB, &ok );
-+	pglDeleteObjectARB( vs );
-+	pglDeleteObjectARB( fs );
++	pbr_program = pbrCreateProgram();
++	pbrAttachShader( pbr_program, vs );
++	pbrAttachShader( pbr_program, fs );
++	pbrLinkProgram( pbr_program );
++	pbrGetProgramiv( pbr_program, GL_OBJECT_LINK_STATUS_ARB, &ok );
++	pbrDeleteShader( vs );
++	pbrDeleteShader( fs );
 +	if( !ok )
 +	{
-+		pglDeleteObjectARB( pbr_program );
++		pbrDeleteShader( pbr_program );
 +		pbr_program = 0;
 +		pbr_failed = true;
 +		gEngfuncs.Con_Printf( S_WARN "PBR shader failed to link, using the stock model renderer\n" );
 +		return false;
 +	}
 +
-+	u_base = pglGetUniformLocationARB( pbr_program, "u_base" );
-+	u_normal = pglGetUniformLocationARB( pbr_program, "u_normal" );
-+	u_spec = pglGetUniformLocationARB( pbr_program, "u_spec" );
-+	u_rough = pglGetUniformLocationARB( pbr_program, "u_rough" );
-+	u_emit = pglGetUniformLocationARB( pbr_program, "u_emit" );
-+	u_spec_amt = pglGetUniformLocationARB( pbr_program, "u_spec_amt" );
-+	u_normal_amt = pglGetUniformLocationARB( pbr_program, "u_normal_amt" );
-+	u_ambient = pglGetUniformLocationARB( pbr_program, "u_ambient" );
-+	u_emissive = pglGetUniformLocationARB( pbr_program, "u_emissive" );
-+	u_light = pglGetUniformLocationARB( pbr_program, "u_light" );
++	u_base = pbrGetUniformLocation( pbr_program, "u_base" );
++	u_normal = pbrGetUniformLocation( pbr_program, "u_normal" );
++	u_spec = pbrGetUniformLocation( pbr_program, "u_spec" );
++	u_rough = pbrGetUniformLocation( pbr_program, "u_rough" );
++	u_emit = pbrGetUniformLocation( pbr_program, "u_emit" );
++	u_spec_amt = pbrGetUniformLocation( pbr_program, "u_spec_amt" );
++	u_normal_amt = pbrGetUniformLocation( pbr_program, "u_normal_amt" );
++	u_ambient = pbrGetUniformLocation( pbr_program, "u_ambient" );
++	u_emissive = pbrGetUniformLocation( pbr_program, "u_emissive" );
++	u_light = pbrGetUniformLocation( pbr_program, "u_light" );
 +	pbr_ready = true;
 +	return true;
 +}
@@ -433,28 +484,28 @@ new file mode 100644
 +	if( !entry || !entry->normal )
 +		return false;
 +
-+	pglUseProgramObjectARB( pbr_program );
++	pbrUseProgram( pbr_program );
 +	GL_SelectTexture( 0 );
-+	pglUniform1iARB( u_base, 0 );
++	pbrUniform1i( u_base, 0 );
 +	GL_SelectTexture( 1 );
 +	GL_Bind( 1, entry->normal );
-+	pglUniform1iARB( u_normal, 1 );
++	pbrUniform1i( u_normal, 1 );
 +	GL_SelectTexture( 2 );
 +	GL_Bind( 2, entry->specular ? entry->specular : white );
-+	pglUniform1iARB( u_spec, 2 );
++	pbrUniform1i( u_spec, 2 );
 +	GL_SelectTexture( 3 );
 +	GL_Bind( 3, entry->roughness ? entry->roughness : white );
-+	pglUniform1iARB( u_rough, 3 );
++	pbrUniform1i( u_rough, 3 );
 +	GL_SelectTexture( 4 );
 +	GL_Bind( 4, entry->emissive ? entry->emissive : white );
-+	pglUniform1iARB( u_emit, 4 );
++	pbrUniform1i( u_emit, 4 );
 +	GL_SelectTexture( 0 );
 +
-+	pglUniform1fARB( u_spec_amt, r_pbr_specular.value );
-+	pglUniform1fARB( u_normal_amt, r_pbr_normal.value );
-+	pglUniform1fARB( u_ambient, r_pbr_ambient.value );
-+	pglUniform1fARB( u_emissive, r_pbr_emissive.value != 0.0f && entry->emissive ? 1.0f : 0.0f );
-+	pglUniform3fARB( u_light, r_pbr_light_x.value, r_pbr_light_y.value, r_pbr_light_z.value );
++	pbrUniform1f( u_spec_amt, r_pbr_specular.value );
++	pbrUniform1f( u_normal_amt, r_pbr_normal.value );
++	pbrUniform1f( u_ambient, r_pbr_ambient.value );
++	pbrUniform1f( u_emissive, r_pbr_emissive.value != 0.0f && entry->emissive ? 1.0f : 0.0f );
++	pbrUniform3f( u_light, r_pbr_light_x.value, r_pbr_light_y.value, r_pbr_light_z.value );
 +	pbr_mesh = true;
 +	return true;
 +}
@@ -462,8 +513,8 @@ new file mode 100644
 +void R_PbrEndMesh( void )
 +{
 +	pbr_mesh = false;
-+	if( pbr_program )
-+		pglUseProgramObjectARB( 0 );
++	if( pbr_program && pbrUseProgram )
++		pbrUseProgram( 0 );
 +	GL_SelectTexture( 1 );
 +	GL_CleanUpTextureUnits( 1 );
 +	GL_SelectTexture( 0 );
