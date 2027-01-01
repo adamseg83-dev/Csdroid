@@ -10,6 +10,8 @@ env:
   GH_CPU_OS: android
   GH_CPU_ARCH: multiarch
   CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 2G
+  ANDROID_NDK_VERSION: 29.0.14206865
 
 jobs:
   build:
@@ -42,6 +44,18 @@ jobs:
             .ccache
           key: cs16-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: cs16-
+
+      - name: Pulihkan cache SDK Android
+        id: android-deps
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            java
+            sdk
+            3rdparty/SDL
+            3rdparty/ffmpeg
+            3rdparty/hlsdk-portable
+          key: android-deps-${{ env.SDL_VERSION }}-${{ env.FFMPEG_VERSION }}-${{ env.ANDROID_NDK_VERSION }}-${{ hashFiles('scripts/gha/deps_android.sh') }}
 
       - name: Tambah launcher CS
         run: |
@@ -125,23 +139,59 @@ jobs:
           game.write_text(src.replace(mark, fix + mark, 1))
           PY
 
+      - name: Pasang ccache
+        run: |
+          if ! command -v ccache >/dev/null; then
+            sudo apt-get install -y ccache || (sudo apt-get update && sudo apt-get install -y ccache)
+          fi
+          ccache --set-config=max_size=${CCACHE_MAXSIZE}
+          ccache -z >/dev/null || true
+
       - name: Sediakan SDK, NDK, SDL
-        run: bash scripts/gha/deps_android.sh
+        run: |
+          # deps_android.sh is not idempotent, so a cache hit skips the downloads.
+          # The renderer submodules still have to be checked out either way.
+          git submodule update --init --checkout 3rdparty/nanogl 3rdparty/gl4es/gl4es
+          if [ "${{ steps.android-deps.outputs.cache-hit }}" = "true" ] \
+            && [ -x java/bin/java ] \
+            && [ -d sdk/ndk/${ANDROID_NDK_VERSION} ] \
+            && [ -d 3rdparty/SDL ] \
+            && [ -d 3rdparty/ffmpeg/armeabi-v7a ] \
+            && [ -d 3rdparty/hlsdk-portable ]; then
+            echo "Android SDK, NDK, SDL, FFmpeg and hlsdk restored from cache"
+          else
+            bash scripts/gha/deps_android.sh
+          fi
 
       - name: Build Xash3D
         run: |
           export JAVA_HOME=$GITHUB_WORKSPACE/java ANDROID_HOME=$GITHUB_WORKSPACE/sdk
           unset ANDROID_SDK_ROOT
+          export CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
+          # The engine itself is built by waf, which calls the NDK clang by absolute path.
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('scripts/waifulib/xcompile.py')
+          text = path.read_text()
+          text = text.replace(
+              "return '%s --target=%s%d' % (self.gen_toolchain_path() + 'clang' + self.exe, self.ndk_triplet(), self.api)",
+              "return 'ccache %s --target=%s%d' % (self.gen_toolchain_path() + 'clang' + self.exe, self.ndk_triplet(), self.api)")
+          text = text.replace(
+              "return '%s --target=%s%d' % (self.gen_toolchain_path() + 'clang++' + self.exe, self.ndk_triplet(), self.api)",
+              "return 'ccache %s --target=%s%d' % (self.gen_toolchain_path() + 'clang++' + self.exe, self.ndk_triplet(), self.api)")
+          path.write_text(text)
+          PY
           cd android && ./gradlew assembleDebug --no-daemon --build-cache
+          ccache -s
 
       - name: Build CS16Client
         run: |
           git -C csdroid/3rdparty/yapb fetch --unshallow origin
-          sudo apt-get update && sudo apt-get install -y ccache
           export CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache
           export JAVA_HOME=$GITHUB_WORKSPACE/java ANDROID_HOME=$GITHUB_WORKSPACE/sdk
           unset ANDROID_SDK_ROOT
           cd csdroid/android && ./gradlew assembleGitDebug --no-daemon --build-cache
+          ccache -s
 
       - name: Gabung jadi satu APK
         run: |
@@ -177,3 +227,15 @@ jobs:
             ~/.gradle/wrapper
             .ccache
           key: cs16-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Simpan cache SDK Android
+        if: always() && steps.android-deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            java
+            sdk
+            3rdparty/SDL
+            3rdparty/ffmpeg
+            3rdparty/hlsdk-portable
+          key: android-deps-${{ env.SDL_VERSION }}-${{ env.FFMPEG_VERSION }}-${{ env.ANDROID_NDK_VERSION }}-${{ hashFiles('scripts/gha/deps_android.sh') }}
