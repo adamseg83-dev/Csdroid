@@ -6,9 +6,11 @@
 #include "cl_entity.h"
 #include "studio.h"
 #include "r_studioint.h"
+#include "custom_weapons.h"
 
 #include <string.h>
 #include <strings.h>
+#include <stdlib.h>
 
 extern engine_studio_api_t IEngineStudio;
 
@@ -33,7 +35,23 @@ static void CmdInspect( void )
 {
 	if( CVAR_GET_FLOAT( "cl_inspect" ) == 0.0f )
 		return;
-	int seq = FindSequence( "inspect", "lookat" );
+
+	// A weapon script can force the sequence by number or by exact label.
+	const char *forced = CustomWeapons_InspectSeq();
+	int seq = -1;
+	if( forced && forced[0] )
+	{
+		char *end = NULL;
+		long number = strtol( forced, &end, 10 );
+		if( end && *end == '\0' )
+			seq = (int)number;
+		else
+			seq = FindSequence( forced, NULL );
+	}
+	else
+	{
+		seq = FindSequence( "inspect", "lookat" );
+	}
 	if( seq >= 0 )
 		gEngfuncs.pfnWeaponAnim( seq, 0 );
 }

@@ -33,6 +33,10 @@ struct ClientScript
 	float stockSpread;
 	float viewFov;
 	float offset[3];
+	float adsFov;
+	float adsOffset[3];
+	char inspectSeq[32];
+	char adsModel[64];
 	char key[32];
 	char base[24];
 	char modelV[64];
@@ -141,6 +145,11 @@ void LoadFile( ClientScript &script, const char *relative )
 			sscanf( value, "%d %d %d", &script.color[0], &script.color[1], &script.color[2] );
 		else if( !strcasecmp( key, "viewmodel_offset" ) )
 			sscanf( value, "%f %f %f", &script.offset[0], &script.offset[1], &script.offset[2] );
+		else if( !strcasecmp( key, "inspect_seq" ) ) strncpy( script.inspectSeq, value, sizeof( script.inspectSeq ) - 1 );
+		else if( !strcasecmp( key, "ads_model" ) ) strncpy( script.adsModel, value, sizeof( script.adsModel ) - 1 );
+		else if( !strcasecmp( key, "ads_fov" ) ) script.adsFov = (float)atof( value );
+		else if( !strcasecmp( key, "ads_offset" ) )
+			sscanf( value, "%f %f %f", &script.adsOffset[0], &script.adsOffset[1], &script.adsOffset[2] );
 	}
 	fclose( fp );
 }
@@ -369,4 +378,38 @@ void CustomWeapons_ViewOffset( float *x, float *y, float *z )
 	if( x ) *x += script->offset[0];
 	if( y ) *y += script->offset[1];
 	if( z ) *z += script->offset[2];
+}
+
+const char *CustomWeapons_InspectSeq( void )
+{
+	ClientScript *script = Active();
+	return script && script->inspectSeq[0] ? script->inspectSeq : NULL;
+}
+
+const char *CustomWeapons_AdsModel( void )
+{
+	ClientScript *script = Active();
+	return script && script->adsModel[0] ? script->adsModel : NULL;
+}
+
+float CustomWeapons_AdsFov( void )
+{
+	ClientScript *script = Active();
+	return script ? script->adsFov : 0.0f;
+}
+
+void CustomWeapons_AdsOffset( float *x, float *y, float *z )
+{
+	ClientScript *script = Active();
+	if( !script )
+		return;
+	if( x ) *x += script->adsOffset[0];
+	if( y ) *y += script->adsOffset[1];
+	if( z ) *z += script->adsOffset[2];
+}
+
+const char *CustomWeapons_Key( void )
+{
+	ClientScript *script = Active();
+	return script ? script->key : "";
 }

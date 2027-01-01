@@ -12,3 +12,8 @@ int CustomWeapons_TracerEnabled( void );
 void CustomWeapons_TracerColor( int *r, int *g, int *b );
 float CustomWeapons_ViewFov( float fallback );
 void CustomWeapons_ViewOffset( float *x, float *y, float *z );
+const char *CustomWeapons_InspectSeq( void );
+const char *CustomWeapons_AdsModel( void );
+float CustomWeapons_AdsFov( void );
+void CustomWeapons_AdsOffset( float *x, float *y, float *z );
+const char *CustomWeapons_Key( void );
