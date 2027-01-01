@@ -35,7 +35,27 @@ jobs:
           git apply --verbose csdroid/engine-postfx.patch
           git apply --verbose csdroid/engine-loading.patch
           git apply --verbose csdroid/engine-pbr.patch
-          git -C csdroid apply --verbose csdroid-regamedll.patch
+          # ReGameDLL sources are checked out with CRLF, and the patch is LF.
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path('csdroid/3rdparty/ReGameDLL_CS')
+          for rel in [
+              'regamedll/CMakeLists.txt',
+              'regamedll/dlls/cbase.cpp',
+              'regamedll/dlls/client.cpp',
+              'regamedll/dlls/game.cpp',
+              'regamedll/dlls/game.h',
+              'regamedll/dlls/player.cpp',
+              'regamedll/dlls/weapons.cpp',
+              'regamedll/dlls/world.cpp',
+              'regamedll/pm_shared/pm_shared.cpp',
+          ]:
+              path = root / rel
+              data = path.read_bytes()
+              if b'\r\n' in data:
+                  path.write_bytes(data.replace(b'\r\n', b'\n'))
+          PY
+          git -C csdroid/3rdparty/ReGameDLL_CS apply --verbose ../../csdroid-regamedll.patch
 
       - name: Pulihkan cache
         uses: actions/cache/restore@v6
