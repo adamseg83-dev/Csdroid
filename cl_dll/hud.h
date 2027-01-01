@@ -154,6 +154,8 @@ struct HUDLIST {
 //
 class CHudAmmo: public CHudBase
 {
+	friend class CHudCS2;
+	friend class CHudCS2;
 	friend class WeaponsResource;
 	friend class HistoryResource;
 
@@ -502,6 +504,22 @@ extern int					g_IsSpectator[MAX_PLAYERS+1];
 //
 //-----------------------------------------------------
 //
+class CHudCS2 : public CHudBase
+{
+public:
+	int Init( void );
+	int VidInit( void );
+	int Draw( float flTime );
+
+private:
+	void DrawTop( float u );
+	void DrawVitals( float u, int mx, int my );
+	void DrawWeapons( float u, int mx, int my );
+};
+
+//
+//-----------------------------------------------------
+//
 class CHudDeathNotice : public CHudBase
 {
 public:
@@ -581,6 +599,7 @@ private:
 //
 class CHudBattery: public CHudBase
 {
+	friend class CHudCS2;
 public:
 	int Init( void );
 	int VidInit( void );
@@ -759,6 +778,8 @@ private:
 
 class CHudMoney : public CHudBase
 {
+	friend class CHudHealth;
+	friend class CHudCS2;
 public:
 	int Init( void );
 	int VidInit( void );
@@ -798,7 +819,9 @@ public:
 //
 class CHudTimer: public CHudBase
 {
+	friend class CHudCS2;
 	friend class CHudSpectatorGui;
+	friend class CHudHealth; // timer
 public:
 	int Init( void );
 	int VidInit( void );
@@ -1075,6 +1098,7 @@ public:
 	CHudMessage     m_Message;
 	CHudStatusBar   m_StatusBar;
 	CHudDeathNotice m_DeathNotice;
+	CHudCS2 m_CS2;
 	CHudSayText     m_SayText;
 	CHudMenu        m_Menu;
 	CHudAmmoSecondary m_AmmoSecondary;

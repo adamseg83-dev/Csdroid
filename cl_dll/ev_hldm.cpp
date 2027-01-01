@@ -34,6 +34,7 @@
 
 #include "r_studioint.h"
 #include "com_model.h"
+#include "fx_custom.h"
 
 extern engine_studio_api_t IEngineStudio;
 
@@ -302,41 +303,14 @@ void EV_HLDM_DecalGunshot( pmtrace_t *pTrace, int iBulletType )
 int EV_HLDM_CheckTracer( int idx, float *vecSrc, float *end, float *forward, float *right, int iBulletType, int iTracerFreq, int *tracerCount )
 {
 	int tracer = 0;
-	int i;
-	qboolean player = idx >= 1 && idx <= gEngfuncs.GetMaxClients() ? true : false;
 
 	if ( iTracerFreq != 0 && ( (*tracerCount)++ % iTracerFreq) == 0 )
 	{
-		vec3_t vecTracerSrc;
-
-		if ( player )
-		{
-			vec3_t offset( 0, 0, -4 );
-
-			// adjust tracer position for player
-			for ( i = 0; i < 3; i++ )
-			{
-				vecTracerSrc[ i ] = vecSrc[ i ] + offset[ i ] + right[ i ] * 2 + forward[ i ] * 16;
-			}
-		}
-		else
-		{
-			VectorCopy( vecSrc, vecTracerSrc );
-		}
-		
 		if ( iTracerFreq != 1 )		// guns that always trace also always decal
 			tracer = 1;
 
-		switch( iBulletType )
-		{
-		case BULLET_PLAYER_MP5:
-		case BULLET_MONSTER_MP5:
-		case BULLET_MONSTER_9MM:
-		case BULLET_MONSTER_12MM:
-		default:
-			EV_CreateTracer( vecTracerSrc, end );
-			break;
-		}
+		// same as every other gun: beam from the weapon barrel, not the screen centre
+		FX_Tracer( idx, vecSrc, end, right );
 	}
 
 	return tracer;

@@ -21,6 +21,7 @@
 #include "hud.h"
 #include "cvardef.h"
 #include "cl_util.h"
+#include "csdroid_features.h"
 #include "parsemsg.h"
 #include "pm_shared.h"
 
@@ -32,6 +33,7 @@
 #include "eventscripts.h"
 #include "com_weapons.h"
 #include "draw_util.h"
+#include "modern_hud.h"
 #include "triangleapi.h"
 #include "weapontype.h"
 
@@ -629,6 +631,12 @@ int CHudAmmo::MsgFunc_CurWeapon(const char *pszName, int iSize, void *pbuf )
 
 	m_pWeapon = pWeapon;
 
+	if( Csdroid_CustomCrosshair() )
+	{
+		HideCrosshair();
+		return 1;
+	}
+
 	if( gHUD.m_iFOV >= 90 )
 	{ // normal crosshairs
 		if( fOnTarget && m_pWeapon->hAutoaim )
@@ -1101,6 +1109,13 @@ int CHudAmmo::Draw(float flTime)
 	DrawUtils::UnpackRGB( r, g, b, gHUD.m_iDefaultHUDColor );
 
 	DrawUtils::ScaleColors(r, g, b, a );
+
+	if( ModernHud::Enabled() )
+	{
+		if( pw->iAmmoType > 0 )
+			ModernHud::Ammo( pw->iClip, gWR.CountAmmo( pw->iAmmoType ) );
+		return 1;
+	}
 
 	// Does this weapon have a clip?
 	y = ScreenHeight - gHUD.m_iFontHeight - gHUD.m_iFontHeight/2;
@@ -1597,6 +1612,8 @@ void CHudAmmo::DrawCrosshair( int weaponId )
 
 void CHudAmmo::DrawCrosshair()
 {
+	if( Csdroid_CustomCrosshair() )
+		return;
 	if( g_iUser1 && g_iUser1 != OBS_IN_EYE )
 		return;
 

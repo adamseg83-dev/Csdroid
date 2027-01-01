@@ -38,6 +38,7 @@ version.
 #include <string.h>
 #include "vgui_parser.h"
 #include "draw_util.h"
+#include "modern_hud.h"
 
 // Taken from MAX_MONEY_THRESHOLD in ReGameDLL's regamedll/dlls/gamerules.h
 constexpr int MAX_HUD_MONEY = 999999;
@@ -63,6 +64,9 @@ int CHudMoney::VidInit()
 
 int CHudMoney::Draw(float flTime)
 {
+	if( ModernHud::CS2() )
+		return 1;
+
 	if( gHUD.m_iHideHUDDisplay & ( HIDEHUD_MONEY | HIDEHUD_ALL ) )
 		return 1;
 

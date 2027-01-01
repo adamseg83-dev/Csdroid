@@ -23,6 +23,7 @@
 #include "pm_materials.h"
 
 #include "eventscripts.h"
+#include "csdroid_features.h"
 #include "ev_hldm.h"
 
 #include "r_efx.h"
@@ -41,6 +42,7 @@
 #include "pm_shared.h"
 #include "com_weapons.h"
 #include "draw_util.h"
+#include "fx_custom.h"
 
 extern float g_flRoundTime;
 
@@ -245,7 +247,6 @@ void EV_HLDM_GunshotDecalTrace( pmtrace_t *pTrace, char *decalName, char chTextu
 	physent_t *pe;
 
 	gEngfuncs.pEfxAPI->R_BulletImpactParticles( pTrace->endpos );
-
 
 	iRand = Com_RandomLong(0,0x7FFF);
 	if ( iRand < (0x7fff/2) )// not every bullet makes a sound.
@@ -587,6 +588,7 @@ void EV_HLDM_FireBullets(int idx,
 	{
 		Vector vecShotSrc = vecSrc;
 		int iShotPenetration = iPenetration;
+		int penetrated = 0;
 		Vector vecDir, vecEnd;
 
 		if ( iBulletType == BULLET_PLAYER_BUCKSHOT )
@@ -633,6 +635,10 @@ void EV_HLDM_FireBullets(int idx,
 
 			float flCurrentDistance = tr.fraction * flDistance;
 
+			// first segment only: muzzle tracer to the real impact point
+			if( vecShotSrc == Vector( vecSrc ))
+				FX_Tracer( idx, vecSrc, tr.endpos, right );
+
 			if( flCurrentDistance == 0.0f )
 			{
 				break;
@@ -643,6 +649,9 @@ void EV_HLDM_FireBullets(int idx,
 			else iShotPenetration--;
 
 			char cTextureType = EV_HLDM_PlayTextureSound(idx, &tr, vecShotSrc, vecEnd, iBulletType, isSky );
+			if( penetrated && EV_IsLocal( idx ) )
+				Csdroid_NotePenetration();
+			Csdroid_Impact( cTextureType, tr.endpos );
 			bool bSparks = true;
 			int r_smoke, g_smoke, b_smoke;
 			r_smoke = g_smoke = b_smoke = 40;
@@ -682,6 +691,7 @@ void EV_HLDM_FireBullets(int idx,
 				break;
 			}
 
+			penetrated = 1;
 			flDistance = (flDistance - flCurrentDistance) * 0.5;
 			VectorMA( tr.endpos, iPenetration, vecDir, vecShotSrc );
 			VectorMA( vecShotSrc, flDistance, vecDir, vecEnd );

@@ -16,6 +16,7 @@
 #define WEAPONS_H
 
 #include "effects.h"
+#include "custom_weapons.h"
 
 class CBasePlayer;
 extern int gmsgWeapPickup;
@@ -230,7 +231,7 @@ public:
 	const char *pszAmmo2(void) { return ItemInfoArray[m_iId].pszAmmo2; }
 	int iMaxAmmo2(void) { return ItemInfoArray[m_iId].iMaxAmmo2; }
 	const char *pszName(void) { return ItemInfoArray[m_iId].pszName; }
-	int iMaxClip(void) { return ItemInfoArray[m_iId].iMaxClip; }
+	int iMaxClip(void) { return CustomWeapons_Clip( m_iId, ItemInfoArray[m_iId].iMaxClip ); }
 	int iWeight(void) { return ItemInfoArray[m_iId].iWeight; }
 	int iFlags(void) { return ItemInfoArray[m_iId].iFlags; }
 };

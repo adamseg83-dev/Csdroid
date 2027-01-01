@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include "draw_util.h"
 #include "strl.h"
+#include "loadout.h"
 
 //#include "vgui_TeamFortressViewport.h"
 
@@ -38,6 +39,7 @@ int KB_ConvertString( char *in, char **ppout );
 
 void Touch_CloseMenu()
 {
+	Loadout_Close();
 	gMobileAPI.pfnTouchRemoveButton( "_menu_*" );
 	gMobileAPI.pfnTouchSetClientOnly( 0 );
 }
@@ -53,6 +55,8 @@ int CHudMenu :: Init( void )
 	HOOK_COMMAND( gHUD.m_Menu, "client_buy_open", OldStyleMenuOpen );
 	HOOK_COMMAND( gHUD.m_Menu, "client_buy_close", OldStyleMenuClose );
 	HOOK_COMMAND( gHUD.m_Menu, "showvguimenu", ShowVGUIMenu );
+
+	Loadout_Init();
 
 	_extended_menus = CVAR_CREATE("_extended_menus", "1", FCVAR_ARCHIVE);
 
@@ -78,6 +82,7 @@ void CHudMenu :: Reset( void )
 
 int CHudMenu :: VidInit( void )
 {
+	Loadout_VidInit();
 	return 1;
 }
 
@@ -277,6 +282,7 @@ void CHudMenu::ShowVGUIMenu( int menuType )
 	int team = g_PlayerExtraInfo[gHUD.m_Scoreboard.m_iPlayerNum].teamnumber;
 	int haveCancel = team != TEAM_UNASSIGNED ? 1 : 0;
 
+	// Keep the stock team-select and buy menus. Skin picking stays on cvars.
 	if( g_pMenu && !UseOldTouchMenusEnabled() )
 	{
 		switch( menuType )

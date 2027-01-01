@@ -1,0 +1,521 @@
+diff --git a/ref/gl/gl_context.c b/ref/gl/gl_context.c
+--- a/ref/gl/gl_context.c
++++ b/ref/gl/gl_context.c
+@@ -393,6 +393,7 @@
+ 	R_ClearDecals(); // clear all level decals
+ 
+ 	R_StudioResetPlayerModels();
++	R_PbrNewMap();
+ 
+ 	// clear out efrags in case the level hasn't been reloaded
+ 	for( int i = 0; i < WORLDMODEL->numleafs; i++ )
+diff --git a/ref/gl/gl_local.h b/ref/gl/gl_local.h
+--- a/ref/gl/gl_local.h
++++ b/ref/gl/gl_local.h
+@@ -824,6 +824,22 @@
+ extern convar_t r_saturation;
+ extern convar_t r_fisheye;
+ extern convar_t r_scene_scale;
++extern convar_t r_pbr;
++extern convar_t r_pbr_viewmodel;
++extern convar_t r_pbr_players;
++extern convar_t r_pbr_players_dist;
++extern convar_t r_pbr_specular;
++extern convar_t r_pbr_normal;
++extern convar_t r_pbr_light_x;
++extern convar_t r_pbr_light_y;
++extern convar_t r_pbr_light_z;
++extern convar_t r_pbr_ambient;
++extern convar_t r_pbr_emissive;
++void R_PbrInit( void );
++void R_PbrNewMap( void );
++qboolean R_PbrBeginMesh( const char *texture );
++void R_PbrEndMesh( void );
++qboolean R_PbrMeshActive( void );
+ 
+ //
+ // engine shared convars
+diff --git a/ref/gl/gl_opengl.c b/ref/gl/gl_opengl.c
+--- a/ref/gl/gl_opengl.c
++++ b/ref/gl/gl_opengl.c
+@@ -1282,6 +1282,17 @@
+ 	gEngfuncs.Cvar_RegisterVariable( &r_contrast );
+ 	gEngfuncs.Cvar_RegisterVariable( &r_saturation );
+ 	gEngfuncs.Cvar_RegisterVariable( &r_fisheye );
++	gEngfuncs.Cvar_RegisterVariable( &r_pbr );
++	gEngfuncs.Cvar_RegisterVariable( &r_pbr_viewmodel );
++	gEngfuncs.Cvar_RegisterVariable( &r_pbr_players );
++	gEngfuncs.Cvar_RegisterVariable( &r_pbr_players_dist );
++	gEngfuncs.Cvar_RegisterVariable( &r_pbr_specular );
++	gEngfuncs.Cvar_RegisterVariable( &r_pbr_normal );
++	gEngfuncs.Cvar_RegisterVariable( &r_pbr_light_x );
++	gEngfuncs.Cvar_RegisterVariable( &r_pbr_light_y );
++	gEngfuncs.Cvar_RegisterVariable( &r_pbr_light_z );
++	gEngfuncs.Cvar_RegisterVariable( &r_pbr_ambient );
++	gEngfuncs.Cvar_RegisterVariable( &r_pbr_emissive );
+ 	gEngfuncs.Cvar_RegisterVariable( &gl_stencilbits );
+ 	gEngfuncs.Cvar_RegisterVariable( &gl_round_down );
+ 	gEngfuncs.Cvar_RegisterVariable( &gl_overbright );
+@@ -1388,6 +1399,7 @@
+ 	R_CheckVBO();
+ 	R_InitImages();
+ 	R_StudioInit();
++	R_PbrInit();
+ 	R_AliasInit();
+ 	R_ClearDecals();
+ 	R_ClearScene();
+diff --git a/ref/gl/gl_studio.c b/ref/gl/gl_studio.c
+--- a/ref/gl/gl_studio.c
++++ b/ref/gl/gl_studio.c
+@@ -78,6 +78,7 @@
+ 	sortedmesh_t	meshes[MAXSTUDIOMESHES];	// sorted meshes
+ 	vec3_t		verts[MAXSTUDIOVERTS];
+ 	vec3_t		norms[MAXSTUDIOVERTS];
++	vec3_t		arraynorms[MAXSTUDIOVERTS];
+ 
+ 	// lighting state
+ 	float		ambientlight;
+@@ -1629,6 +1630,8 @@
+ 			R_StudioSetColorBegin( ptricmds, pstudionorms );
+ 
+ 			pglTexCoord2f( ptricmds[2] * s, ptricmds[3] * t );
++			if( R_PbrMeshActive() )
++				pglNormal3fv( pstudionorms[ptricmds[1]] );
+ 			pglVertex3fv( g_studio.verts[ptricmds[0]] );
+ 		}
+ 
+@@ -1786,6 +1789,7 @@
+ 
+ 			g_studio.arraycoord[g_studio.numverts][0] = ptricmds[2] * s;
+ 			g_studio.arraycoord[g_studio.numverts][1] = ptricmds[3] * t;
++			VectorCopy( pstudionorms[ptricmds[1]], g_studio.arraynorms[g_studio.numverts] );
+ 
+ 			VectorCopy( g_studio.verts[ptricmds[0]], g_studio.arrayverts[g_studio.numverts] );
+ 			g_studio.numverts++;
+@@ -1903,6 +1907,11 @@
+ 
+ 	pglEnableClientState( GL_TEXTURE_COORD_ARRAY );
+ 	pglTexCoordPointer( 2, GL_FLOAT, 0, g_studio.arraycoord );
++	if( R_PbrMeshActive() )
++	{
++		pglEnableClientState( GL_NORMAL_ARRAY );
++		pglNormalPointer( GL_FLOAT, 12, g_studio.arraynorms );
++	}
+ 
+ 	if( !( g_nForceFaceFlags & STUDIO_NF_CHROME ) )
+ 	{
+@@ -1913,6 +1922,8 @@
+ 	GL_DrawRangeElements( GL_TRIANGLES, startverts, g_studio.numverts - 1, g_studio.numelems - startelems, GL_UNSIGNED_SHORT, &g_studio.arrayelems[startelems] );
+ 	pglDisableClientState( GL_VERTEX_ARRAY );
+ 	pglDisableClientState( GL_TEXTURE_COORD_ARRAY );
++	if( R_PbrMeshActive() )
++		pglDisableClientState( GL_NORMAL_ARRAY );
+ 	if( !( g_nForceFaceFlags & STUDIO_NF_CHROME ) )
+ 		pglDisableClientState( GL_COLOR_ARRAY );
+ }
+@@ -2124,7 +2135,13 @@
+ 
+ 		R_StudioSetupSkin( m_pStudioHeader, pskinref[pmesh->skinref] );
+ 
++		qboolean pbr = false;
++		if( !FBitSet( g_nFaceFlags, STUDIO_NF_CHROME|STUDIO_NF_ADDITIVE ))
++			pbr = R_PbrBeginMesh( ptexture[pskinref[pmesh->skinref]].name );
++
+ 		R_StudioSubmitMesh( ptricmds, pstudionorms, s, t, shellscale, 0 );
++		if( pbr )
++			R_PbrEndMesh();
+ 
+ 		if( FBitSet( g_nFaceFlags, STUDIO_NF_MASKED ))
+ 		{
+diff --git a/ref/gl/gl_pbr.c b/ref/gl/gl_pbr.c
+new file mode 100644
+--- /dev/null
++++ b/ref/gl/gl_pbr.c
+@@ -0,0 +1,387 @@
++/*
++gl_pbr.c - lightweight model-only PBR-style lighting
++*/
++#include "gl_local.h"
++#include "studio.h"
++
++CVAR_DEFINE_AUTO( r_pbr, "0", FCVAR_ARCHIVE, "master switch for model PBR-style lighting" );
++CVAR_DEFINE_AUTO( r_pbr_viewmodel, "1", FCVAR_ARCHIVE, "apply PBR-style lighting to the viewmodel" );
++CVAR_DEFINE_AUTO( r_pbr_players, "0", FCVAR_ARCHIVE, "apply PBR-style lighting to player models" );
++CVAR_DEFINE_AUTO( r_pbr_players_dist, "768", FCVAR_ARCHIVE, "player PBR distance, 0 means no limit" );
++CVAR_DEFINE_AUTO( r_pbr_specular, "1", FCVAR_ARCHIVE, "specular intensity" );
++CVAR_DEFINE_AUTO( r_pbr_normal, "1", FCVAR_ARCHIVE, "normal map strength" );
++CVAR_DEFINE_AUTO( r_pbr_light_x, "0.3", FCVAR_ARCHIVE, "PBR light direction x" );
++CVAR_DEFINE_AUTO( r_pbr_light_y, "0.4", FCVAR_ARCHIVE, "PBR light direction y" );
++CVAR_DEFINE_AUTO( r_pbr_light_z, "0.8", FCVAR_ARCHIVE, "PBR light direction z" );
++CVAR_DEFINE_AUTO( r_pbr_ambient, "0.35", FCVAR_ARCHIVE, "PBR ambient light" );
++CVAR_DEFINE_AUTO( r_pbr_emissive, "1", FCVAR_ARCHIVE, "add emissive maps" );
++
++#define PBR_CACHE 64
++
++typedef struct
++{
++	char	key[96];
++	int	normal;
++	int	specular;
++	int	roughness;
++	int	emissive;
++	qboolean	checked;
++} pbr_entry_t;
++
++static pbr_entry_t pbr_cache[PBR_CACHE];
++static int pbr_cache_count;
++static int pbr_program;
++static int pbr_ready;
++static int pbr_failed;
++static int u_base, u_normal, u_spec, u_rough, u_emit;
++static int u_spec_amt, u_normal_amt, u_ambient, u_emissive, u_light;
++static qboolean pbr_mesh;
++
++// Android GLES renderers export neither the desktop ARB names nor, for NanoGL,
++// any shader entry points. Resolve them at runtime and stay on the stock path
++// when the active renderer has no shader support.
++static GLhandleARB (*pbrCreateShader)( GLenum );
++static void (*pbrShaderSource)( GLhandleARB, GLsizei, const GLcharARB **, const GLint * );
++static void (*pbrCompileShader)( GLhandleARB );
++static void (*pbrGetShaderiv)( GLhandleARB, GLenum, GLint * );
++static void (*pbrDeleteShader)( GLhandleARB );
++static GLhandleARB (*pbrCreateProgram)( void );
++static void (*pbrAttachShader)( GLhandleARB, GLhandleARB );
++static void (*pbrLinkProgram)( GLhandleARB );
++static void (*pbrGetProgramiv)( GLhandleARB, GLenum, GLint * );
++static void (*pbrUseProgram)( GLhandleARB );
++static GLint (*pbrGetUniformLocation)( GLhandleARB, const GLcharARB * );
++static void (*pbrUniform1i)( GLint, GLint );
++static void (*pbrUniform1f)( GLint, GLfloat );
++static void (*pbrUniform3f)( GLint, GLfloat, GLfloat, GLfloat );
++
++static void *R_PbrProc( const char *gles_name, const char *arb_name )
++{
++	void *proc = GL_GetProcAddress( gles_name );
++
++	if( !proc && arb_name )
++		proc = GL_GetProcAddress( arb_name );
++	return proc;
++}
++
++static qboolean R_PbrLoadProcs( void )
++{
++	pbrCreateShader = R_PbrProc( "glCreateShader", "glCreateShaderObjectARB" );
++	pbrShaderSource = R_PbrProc( "glShaderSource", "glShaderSourceARB" );
++	pbrCompileShader = R_PbrProc( "glCompileShader", "glCompileShaderARB" );
++	pbrGetShaderiv = R_PbrProc( "glGetShaderiv", "glGetObjectParameterivARB" );
++	pbrDeleteShader = R_PbrProc( "glDeleteShader", "glDeleteObjectARB" );
++	pbrCreateProgram = R_PbrProc( "glCreateProgram", "glCreateProgramObjectARB" );
++	pbrAttachShader = R_PbrProc( "glAttachShader", "glAttachObjectARB" );
++	pbrLinkProgram = R_PbrProc( "glLinkProgram", "glLinkProgramARB" );
++	pbrGetProgramiv = R_PbrProc( "glGetProgramiv", "glGetObjectParameterivARB" );
++	pbrUseProgram = R_PbrProc( "glUseProgram", "glUseProgramObjectARB" );
++	pbrGetUniformLocation = R_PbrProc( "glGetUniformLocation", "glGetUniformLocationARB" );
++	pbrUniform1i = R_PbrProc( "glUniform1i", "glUniform1iARB" );
++	pbrUniform1f = R_PbrProc( "glUniform1f", "glUniform1fARB" );
++	pbrUniform3f = R_PbrProc( "glUniform3f", "glUniform3fARB" );
++
++	return pbrCreateShader && pbrShaderSource && pbrCompileShader && pbrGetShaderiv
++		&& pbrDeleteShader && pbrCreateProgram && pbrAttachShader && pbrLinkProgram
++		&& pbrGetProgramiv && pbrUseProgram && pbrGetUniformLocation
++		&& pbrUniform1i && pbrUniform1f && pbrUniform3f;
++}
++
++static const char *pbr_vs =
++	"varying vec2 v_uv;\n"
++	"varying vec3 v_n;\n"
++	"void main() {\n"
++	"	v_uv = gl_MultiTexCoord0.xy;\n"
++	"	v_n = normalize( gl_NormalMatrix * gl_Normal );\n"
++	"	gl_FrontColor = gl_Color;\n"
++	"	gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;\n"
++	"}\n";
++
++static const char *pbr_fs =
++	"uniform sampler2D u_base;\n"
++	"uniform sampler2D u_normal;\n"
++	"uniform sampler2D u_spec;\n"
++	"uniform sampler2D u_rough;\n"
++	"uniform sampler2D u_emit;\n"
++	"uniform float u_spec_amt;\n"
++	"uniform float u_normal_amt;\n"
++	"uniform float u_ambient;\n"
++	"uniform float u_emissive;\n"
++	"uniform vec3 u_light;\n"
++	"varying vec2 v_uv;\n"
++	"varying vec3 v_n;\n"
++	"void main() {\n"
++	"	vec4 base = texture2D( u_base, v_uv ) * gl_Color;\n"
++	"	vec3 nmap = texture2D( u_normal, v_uv ).xyz * 2.0 - 1.0;\n"
++	"	vec3 n = normalize( v_n + nmap * u_normal_amt );\n"
++	"	vec3 l = normalize( u_light );\n"
++	"	float ndl = max( dot( n, l ), 0.0 );\n"
++	"	float rough = texture2D( u_rough, v_uv ).r;\n"
++	"	float gloss = mix( 24.0, 4.0, rough );\n"
++	"	vec3 h = normalize( l + vec3( 0.0, 0.0, 1.0 ) );\n"
++	"	float spec = pow( max( dot( n, h ), 0.0 ), gloss ) * texture2D( u_spec, v_uv ).r * u_spec_amt;\n"
++	"	vec3 emit = texture2D( u_emit, v_uv ).rgb * u_emissive;\n"
++	"	gl_FragColor = vec4( base.rgb * ( u_ambient + ndl ) + vec3( spec ) + emit, base.a );\n"
++	"}\n";
++
++static void R_PbrMakeDirs( void )
++{
++	static const char *files[] = {
++		"pbr_materials/weapons/.keep",
++		"pbr_materials/players/.keep",
++		NULL
++	};
++
++	for( int i = 0; files[i]; i++ )
++	{
++		if( !gEngfuncs.fsapi->FileExists( files[i], true ))
++			gEngfuncs.fsapi->WriteFile( files[i], "", 0 );
++	}
++}
++
++static int R_PbrCompile( unsigned int type, const char *src )
++{
++	int shader = pbrCreateShader( type );
++	int ok = 0;
++
++	pbrShaderSource( shader, 1, &src, NULL );
++	pbrCompileShader( shader );
++	pbrGetShaderiv( shader, GL_OBJECT_COMPILE_STATUS_ARB, &ok );
++	if( !ok )
++	{
++		pbrDeleteShader( shader );
++		return 0;
++	}
++	return shader;
++}
++
++static qboolean R_PbrInitShader( void )
++{
++	int vs, fs, ok = 0;
++
++	if( pbr_ready )
++		return true;
++	if( pbr_failed )
++		return false;
++	if( !R_PbrLoadProcs() )
++	{
++		pbr_failed = true;
++		gEngfuncs.Con_Printf( S_WARN "PBR shader entry points unavailable, using the stock model renderer\n" );
++		return false;
++	}
++
++	vs = R_PbrCompile( GL_VERTEX_SHADER_ARB, pbr_vs );
++	fs = R_PbrCompile( GL_FRAGMENT_SHADER_ARB, pbr_fs );
++	if( !vs || !fs )
++	{
++		pbr_failed = true;
++		gEngfuncs.Con_Printf( S_WARN "PBR shader unavailable, using the stock model renderer\n" );
++		return false;
++	}
++
++	pbr_program = pbrCreateProgram();
++	pbrAttachShader( pbr_program, vs );
++	pbrAttachShader( pbr_program, fs );
++	pbrLinkProgram( pbr_program );
++	pbrGetProgramiv( pbr_program, GL_OBJECT_LINK_STATUS_ARB, &ok );
++	pbrDeleteShader( vs );
++	pbrDeleteShader( fs );
++	if( !ok )
++	{
++		pbrDeleteShader( pbr_program );
++		pbr_program = 0;
++		pbr_failed = true;
++		gEngfuncs.Con_Printf( S_WARN "PBR shader failed to link, using the stock model renderer\n" );
++		return false;
++	}
++
++	u_base = pbrGetUniformLocation( pbr_program, "u_base" );
++	u_normal = pbrGetUniformLocation( pbr_program, "u_normal" );
++	u_spec = pbrGetUniformLocation( pbr_program, "u_spec" );
++	u_rough = pbrGetUniformLocation( pbr_program, "u_rough" );
++	u_emit = pbrGetUniformLocation( pbr_program, "u_emit" );
++	u_spec_amt = pbrGetUniformLocation( pbr_program, "u_spec_amt" );
++	u_normal_amt = pbrGetUniformLocation( pbr_program, "u_normal_amt" );
++	u_ambient = pbrGetUniformLocation( pbr_program, "u_ambient" );
++	u_emissive = pbrGetUniformLocation( pbr_program, "u_emissive" );
++	u_light = pbrGetUniformLocation( pbr_program, "u_light" );
++	pbr_ready = true;
++	return true;
++}
++
++static int R_PbrLoadMap( const char *path )
++{
++	if( !gEngfuncs.fsapi->FileExists( path, false ))
++		return 0;
++	return GL_LoadTexture( path, NULL, 0, TF_CLAMP );
++}
++
++static int R_PbrFindMap( const char *folder, const char *model, const char *texture, const char *suffix )
++{
++	char path[160];
++	static const char *exts[] = { "png", "tga", NULL };
++
++	for( int i = 0; exts[i]; i++ )
++	{
++		Q_snprintf( path, sizeof( path ), "pbr_materials/%s/%s_%s_%s.%s", folder, model, texture, suffix, exts[i] );
++		int tex = R_PbrLoadMap( path );
++		if( tex )
++			return tex;
++		Q_snprintf( path, sizeof( path ), "pbr_materials/%s/%s_%s.%s", folder, model, suffix, exts[i] );
++		tex = R_PbrLoadMap( path );
++		if( tex )
++			return tex;
++	}
++	return 0;
++}
++
++static const char *R_PbrModelBase( char *out, size_t size )
++{
++	const char *name = RI.currentmodel ? RI.currentmodel->name : "";
++	const char *slash = Q_strrchr( name, '/' );
++
++	Q_strncpy( out, slash ? slash + 1 : name, size );
++	COM_StripExtension( out );
++	return out;
++}
++
++static qboolean R_PbrEntityAllowed( void )
++{
++	char model[64];
++	const char *name;
++
++	if( r_pbr.value == 0.0f || !RI.currentmodel || !RI.currententity )
++		return false;
++
++	name = RI.currentmodel->name;
++	R_PbrModelBase( model, sizeof( model ));
++
++	if( !Q_strnicmp( model, "v_", 2 ) || Q_stristr( name, "/v_" ))
++		return r_pbr_viewmodel.value != 0.0f;
++
++	if( Q_stristr( name, "models/player/" ))
++	{
++		float dist;
++		if( r_pbr_players.value == 0.0f )
++			return false;
++		dist = r_pbr_players_dist.value;
++		if( dist > 0.0f )
++		{
++			vec3_t delta;
++			VectorSubtract( RI.currententity->origin, RI.rvp.vieworigin, delta );
++			if( DotProduct( delta, delta ) > dist * dist )
++				return false;
++		}
++		return true;
++	}
++
++	return false;
++}
++
++static pbr_entry_t *R_PbrLookup( const char *texture )
++{
++	char model[64], key[96];
++	const char *folder;
++	pbr_entry_t *entry;
++
++	char tex[64];
++	const char *slash;
++
++	R_PbrModelBase( model, sizeof( model ));
++	folder = ( !Q_strnicmp( model, "v_", 2 )) ? "weapons" : "players";
++	slash = Q_strrchr( texture, '/' );
++	Q_strncpy( tex, slash ? slash + 1 : texture, sizeof( tex ));
++	COM_StripExtension( tex );
++	texture = tex;
++	Q_snprintf( key, sizeof( key ), "%s/%s/%s", folder, model, texture );
++
++	for( int i = 0; i < pbr_cache_count; i++ )
++	{
++		if( !Q_strcmp( pbr_cache[i].key, key ))
++			return &pbr_cache[i];
++	}
++
++	if( pbr_cache_count >= PBR_CACHE )
++		return NULL;
++
++	entry = &pbr_cache[pbr_cache_count++];
++	Q_strncpy( entry->key, key, sizeof( entry->key ));
++	entry->normal = R_PbrFindMap( folder, model, texture, "normal" );
++	entry->specular = R_PbrFindMap( folder, model, texture, "specular" );
++	entry->roughness = R_PbrFindMap( folder, model, texture, "roughness" );
++	entry->emissive = R_PbrFindMap( folder, model, texture, "emissive" );
++	entry->checked = true;
++	return entry;
++}
++
++void R_PbrInit( void )
++{
++	R_PbrMakeDirs();
++}
++
++void R_PbrNewMap( void )
++{
++	for( int i = 0; i < pbr_cache_count; i++ )
++	{
++		if( pbr_cache[i].normal ) GL_FreeTexture( pbr_cache[i].normal );
++		if( pbr_cache[i].specular ) GL_FreeTexture( pbr_cache[i].specular );
++		if( pbr_cache[i].roughness ) GL_FreeTexture( pbr_cache[i].roughness );
++		if( pbr_cache[i].emissive ) GL_FreeTexture( pbr_cache[i].emissive );
++	}
++	pbr_cache_count = 0;
++}
++
++qboolean R_PbrMeshActive( void )
++{
++	return pbr_mesh;
++}
++
++qboolean R_PbrBeginMesh( const char *texture )
++{
++	pbr_entry_t *entry;
++	int white = tr.whiteTexture;
++
++	if( !R_PbrEntityAllowed() || !texture || !texture[0] )
++		return false;
++	if( !R_PbrInitShader() )
++		return false;
++
++	entry = R_PbrLookup( texture );
++	if( !entry || !entry->normal )
++		return false;
++
++	pbrUseProgram( pbr_program );
++	GL_SelectTexture( 0 );
++	pbrUniform1i( u_base, 0 );
++	GL_SelectTexture( 1 );
++	GL_Bind( 1, entry->normal );
++	pbrUniform1i( u_normal, 1 );
++	GL_SelectTexture( 2 );
++	GL_Bind( 2, entry->specular ? entry->specular : white );
++	pbrUniform1i( u_spec, 2 );
++	GL_SelectTexture( 3 );
++	GL_Bind( 3, entry->roughness ? entry->roughness : white );
++	pbrUniform1i( u_rough, 3 );
++	GL_SelectTexture( 4 );
++	GL_Bind( 4, entry->emissive ? entry->emissive : white );
++	pbrUniform1i( u_emit, 4 );
++	GL_SelectTexture( 0 );
++
++	pbrUniform1f( u_spec_amt, r_pbr_specular.value );
++	pbrUniform1f( u_normal_amt, r_pbr_normal.value );
++	pbrUniform1f( u_ambient, r_pbr_ambient.value );
++	pbrUniform1f( u_emissive, r_pbr_emissive.value != 0.0f && entry->emissive ? 1.0f : 0.0f );
++	pbrUniform3f( u_light, r_pbr_light_x.value, r_pbr_light_y.value, r_pbr_light_z.value );
++	pbr_mesh = true;
++	return true;
++}
++
++void R_PbrEndMesh( void )
++{
++	pbr_mesh = false;
++	if( pbr_program && pbrUseProgram )
++		pbrUseProgram( 0 );
++	GL_SelectTexture( 1 );
++	GL_CleanUpTextureUnits( 1 );
++	GL_SelectTexture( 0 );
++}

@@ -110,6 +110,7 @@ enum
 //
 class CHudHealth: public CHudBase
 {
+	friend class CHudCS2;
 public:
 	virtual int Init( void );
 	virtual int VidInit( void );

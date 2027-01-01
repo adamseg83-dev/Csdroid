@@ -9,6 +9,7 @@
 
 #include <memory.h>
 
+#include "loadout.h"
 #include "hud.h"
 #include "pm_defs.h"
 #include "pmtrace.h"
@@ -229,6 +230,8 @@ void DLLEXPORT HUD_CreateEntities( void )
 	// Add in any game specific objects
 
 	GetClientVoiceHud()->CreateEntities();
+
+	Loadout_CreatePreview();
 }
 
 /*

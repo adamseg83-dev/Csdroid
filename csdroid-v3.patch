@@ -46,8 +46,8 @@ new file mode 100644
 index 0000000..a8608e9
 --- /dev/null
 +++ b/cl_dll/extras.cpp
-@@ -0,0 +1,109 @@
-+// in-game FX button, and respawn with last weapons (TDM / DM)
+@@ -0,0 +1,89 @@
++// respawn with last weapons (TDM / DM)
 +#include "hud.h"
 +#include "cl_util.h"
 +#include "extras.h"
@@ -68,7 +68,7 @@ index 0000000..a8608e9
 +
 +int g_saved, g_last;
 +bool g_dead;
-+float g_nextShot, g_buyAt, g_nextButton;
++float g_nextShot, g_buyAt;
 +
 +int WeaponMask( void )
 +{
@@ -77,39 +77,19 @@ index 0000000..a8608e9
 +		mask |= 1 << i.id;
 +	return gHUD.m_iWeaponBits & mask;
 +}
-+
-+void AddButton( void )
-+{
-+	unsigned char color[4] = { 255, 255, 255, 180 };
-+
-+	if( !g_iMobileAPIVersion )
-+		return;
-+
-+	gMobileAPI.pfnTouchRemoveButton( "cs_fxbtn" );
-+	if( CVAR_GET_FLOAT( "cl_fxbutton" ) != 0.0f )
-+		gMobileAPI.pfnTouchAddClientButton( "cs_fxbtn", "#FX", "menu_fx", 0.01f, 0.36f, 0.08f, 0.46f, color, 0, 1.0f, 0 );
-+}
 +}
 +
 +void Extras_VidInit( void )
 +{
-+	CVAR_CREATE( "cl_fxbutton", "1", FCVAR_ARCHIVE );
 +	CVAR_CREATE( "cl_respawn_last", "1", FCVAR_ARCHIVE );
 +	g_saved = g_last = 0;
 +	g_dead = false;
-+	g_nextShot = g_buyAt = g_nextButton = 0.0f;
++	g_nextShot = g_buyAt = 0.0f;
 +}
 +
 +void Extras_Think( int health )
 +{
 +	const float now = gEngfuncs.GetClientTime();
-+
-+	// the touch config can be reloaded at any time, so keep putting the button back
-+	if( now >= g_nextButton || g_nextButton - now > 5.0f )
-+	{
-+		AddButton();
-+		g_nextButton = now + 5.0f;
-+	}
 +
 +	if( health <= 0 )
 +	{
@@ -314,63 +294,3 @@ index 35f984c..df7de24 100644
  	CMenuBitmap previewBackground;
  	CMenuBitmap bitmap;
  	CMenuAction priceLabel, priceLabel_;
-diff --git a/3rdparty/mainui_cpp/menus/client/FxPanel.cpp b/3rdparty/mainui_cpp/menus/client/FxPanel.cpp
-new file mode 100644
-index 0000000..b0f7135
---- /dev/null
-+++ b/3rdparty/mainui_cpp/menus/client/FxPanel.cpp
-@@ -0,0 +1,54 @@
-+// post processing panel, opened in game with the FX button
-+#include "BaseMenu.h"
-+#include "ClientWindow.h"
-+#include "Slider.h"
-+#include "CheckBox.h"
-+
-+class CClientFxPanel : public CClientWindow
-+{
-+public:
-+	CClientFxPanel() : CClientWindow( "CClientFxPanel" ) { }
-+
-+	// small panel on the left so the game stays visible
-+	void VidInit() override
-+	{
-+		pos = Point( 20, 130 );
-+		size = Size( 540, 560 );
-+		CMenuBaseClientWindow::VidInit();
-+	}
-+
-+	void Draw() override
-+	{
-+		UI_FillRect( m_scPos, m_scSize, PackRGBA( 0, 0, 0, 150 ));
-+		CMenuBaseClientWindow::Draw();
-+	}
-+
-+private:
-+	void _Init() override;
-+	CMenuSlider s[10];
-+	CMenuCheckBox c[2];
-+};
-+
-+void CClientFxPanel::_Init()
-+{
-+	s[0].SetNameAndStatus( "Exposure", "" ); s[0].Setup( -1, 1, 0.05 ); s[0].LinkCvar( "r_exposure" ); s[0].bUpdateImmediately = true; s[0].SetRect( 30, 70, 220, 30 ); AddItem( s[0] );
-+	s[1].SetNameAndStatus( "Contrast", "" ); s[1].Setup( 0, 1, 0.05 ); s[1].LinkCvar( "r_contrast" ); s[1].bUpdateImmediately = true; s[1].SetRect( 30, 145, 220, 30 ); AddItem( s[1] );
-+	s[2].SetNameAndStatus( "Saturation", "" ); s[2].Setup( 0, 2, 0.05 ); s[2].LinkCvar( "r_saturation" ); s[2].bUpdateImmediately = true; s[2].SetRect( 30, 220, 220, 30 ); AddItem( s[2] );
-+	s[3].SetNameAndStatus( "Temperature", "" ); s[3].Setup( -1, 1, 0.05 ); s[3].LinkCvar( "r_temperature" ); s[3].bUpdateImmediately = true; s[3].SetRect( 30, 295, 220, 30 ); AddItem( s[3] );
-+	s[4].SetNameAndStatus( "Tint", "" ); s[4].Setup( -1, 1, 0.05 ); s[4].LinkCvar( "r_tint" ); s[4].bUpdateImmediately = true; s[4].SetRect( 30, 370, 220, 30 ); AddItem( s[4] );
-+	s[5].SetNameAndStatus( "Tonemap (1 soft, 2 film)", "" ); s[5].Setup( 0, 2, 1 ); s[5].LinkCvar( "r_tonemap" ); s[5].bUpdateImmediately = true; s[5].SetRect( 290, 70, 220, 30 ); AddItem( s[5] );
-+	s[6].SetNameAndStatus( "Tonemap amount", "" ); s[6].Setup( 0, 1, 0.05 ); s[6].LinkCvar( "r_tonemap_amount" ); s[6].bUpdateImmediately = true; s[6].SetRect( 290, 145, 220, 30 ); AddItem( s[6] );
-+	s[7].SetNameAndStatus( "Bloom", "" ); s[7].Setup( 0, 1, 0.05 ); s[7].LinkCvar( "r_bloom" ); s[7].bUpdateImmediately = true; s[7].SetRect( 290, 220, 220, 30 ); AddItem( s[7] );
-+	s[8].SetNameAndStatus( "Vignette", "" ); s[8].Setup( 0, 1, 0.05 ); s[8].LinkCvar( "r_vignette" ); s[8].bUpdateImmediately = true; s[8].SetRect( 290, 295, 220, 30 ); AddItem( s[8] );
-+	s[9].SetNameAndStatus( "Motion blur", "" ); s[9].Setup( 0, 0.9, 0.05 ); s[9].LinkCvar( "r_motionblur" ); s[9].bUpdateImmediately = true; s[9].SetRect( 290, 370, 220, 30 ); AddItem( s[9] );
-+	c[0].SetNameAndStatus( "Muzzle light", "" ); c[0].LinkCvar( "cl_muzzlelight" ); c[0].bUpdateImmediately = true; c[0].SetCoord( 30, 440 ); AddItem( c[0] );
-+	c[1].SetNameAndStatus( "Respawn last guns", "" ); c[1].LinkCvar( "cl_respawn_last" ); c[1].bUpdateImmediately = true; c[1].SetCoord( 290, 440 ); AddItem( c[1] );
-+	AddButton( '0', "CLOSE", Point( 30, 510 ), CEventCallback( VoidCb( &CMenuBaseWindow::Hide )));
-+}
-+
-+static void UI_FxPanel_f( void )
-+{
-+	static CClientFxPanel panel;
-+	panel.Show();
-+}
-+ADD_COMMAND( menu_fx, UI_FxPanel_f );
