@@ -53,7 +53,7 @@ diff --git a/ref/gl/gl_opengl.c b/ref/gl/gl_opengl.c
 diff --git a/ref/gl/gl_rmain.c b/ref/gl/gl_rmain.c
 --- a/ref/gl/gl_rmain.c
 +++ b/ref/gl/gl_rmain.c
-@@ -1088,6 +1088,107 @@
+@@ -1088,6 +1088,126 @@
  	RI.farClip = 0;
  }
  
@@ -124,11 +124,30 @@ diff --git a/ref/gl/gl_rmain.c b/ref/gl/gl_rmain.c
 +		pglColor4f( 0.5f, 0.5f, 0.5f, 1.0f - saturation );
 +		R_PostQuad( 0.0f, 0.0f, 1.0f, 1.0f );
 +	}
-+	if( contrast > 0.0f || tonemap )
++	else if( saturation > 1.0f )
 +	{
++		const float extra = saturation - 1.0f;
 +		pglBlendFunc( GL_DST_COLOR, GL_SRC_COLOR );
 +		pglColor4f( 1.0f, 1.0f, 1.0f, 1.0f );
 +		R_PostQuad( 0.0f, 0.0f, 1.0f, 1.0f );
++		GL_Bind( XASH_TEXTURE0, texture );
++		pglBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
++		pglColor4f( 1.0f, 1.0f, 1.0f, 1.0f - extra );
++		R_PostQuad( 0.0f, 0.0f, 1.0f, 1.0f );
++	}
++	if( contrast > 0.0f || tonemap )
++	{
++		const float strength = tonemap && contrast < 0.35f ? 0.35f : contrast;
++		pglBlendFunc( GL_DST_COLOR, GL_SRC_COLOR );
++		pglColor4f( 1.0f, 1.0f, 1.0f, 1.0f );
++		R_PostQuad( 0.0f, 0.0f, 1.0f, 1.0f );
++		if( strength < 1.0f )
++		{
++			GL_Bind( XASH_TEXTURE0, texture );
++			pglBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
++			pglColor4f( 1.0f, 1.0f, 1.0f, 1.0f - strength );
++			R_PostQuad( 0.0f, 0.0f, 1.0f, 1.0f );
++		}
 +	}
 +	if( bloom > 0.0f )
 +	{
@@ -161,7 +180,7 @@ diff --git a/ref/gl/gl_rmain.c b/ref/gl/gl_rmain.c
  /*
  ===============
  R_RenderFrame
-@@ -1125,7 +1237,10 @@
+@@ -1125,7 +1256,10 @@
  	tr.realframecount++; // right called after viewmodel events
  	R_RenderScene();
  

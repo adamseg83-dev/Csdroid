@@ -316,7 +316,7 @@ void CMenuCsdroidSettings::_Init()
 	done.onReleased = VoidCb( &CMenuCsdroidSettings::SaveAndClose );
 	AddItem( done );
 
-	buildTag.szName = "Csdroid build phone-fix-3";
+	buildTag.szName = "Csdroid build phone-fix-4";
 	buildTag.SetRect( 300, 690, 420, 36 );
 	buildTag.iFlags |= QMF_INACTIVE;
 	AddItem( buildTag );

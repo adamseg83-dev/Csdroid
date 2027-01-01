@@ -12,13 +12,74 @@
 #include "triangleapi.h"
 #include "render_api.h"
 #include "../pm_shared/pm_materials.h"
+#include "com_weapons.h"
 #include <dirent.h>
 #include <sys/stat.h>
+#include <strings.h>
 
 extern render_api_t gRenderAPI;
 
 static int g_mapTex;
 static char g_mapTexName[64];
+static float g_ovOrigin[2];
+static float g_ovZoom = 1.0f;
+static int g_ovRotated;
+
+static void LoadOverviewInfo( const char *map )
+{
+	g_ovOrigin[0] = g_ovOrigin[1] = 0.0f;
+	g_ovZoom = 1.0f;
+	g_ovRotated = 0;
+	char path[80];
+	snprintf( path, sizeof( path ), "overviews/%s.txt", map );
+	int length = 0;
+	char *text = (char *)gEngfuncs.COM_LoadFile( path, 5, &length );
+	(void)length;
+	if( !text )
+		return;
+	char *cursor = text;
+	while( *cursor )
+	{
+		while( *cursor == ' ' || *cursor == '\t' || *cursor == '\r' || *cursor == '\n' )
+			cursor++;
+		char key[32];
+		int n = 0;
+		while( *cursor && *cursor != ' ' && *cursor != '\t' && *cursor != '\r' && *cursor != '\n' && n < 31 )
+			key[n++] = *cursor++;
+		key[n] = 0;
+		if( !strcasecmp( key, "ORIGIN" ) )
+		{
+			g_ovOrigin[0] = strtof( cursor, &cursor );
+			g_ovOrigin[1] = strtof( cursor, &cursor );
+		}
+		else if( !strcasecmp( key, "ZOOM" ) )
+			g_ovZoom = strtof( cursor, &cursor );
+		else if( !strcasecmp( key, "ROTATED" ) )
+			g_ovRotated = (int)strtof( cursor, &cursor );
+		while( *cursor && *cursor != '\n' )
+			cursor++;
+	}
+	gEngfuncs.COM_FreeFile( text );
+	if( g_ovZoom < 0.1f )
+		g_ovZoom = 0.1f;
+}
+
+static void WorldToOverview( float wx, float wy, float *u, float *v )
+{
+	const float aspect = 4.0f / 3.0f;
+	float left = g_ovOrigin[0] - 4096.0f / g_ovZoom;
+	float top = g_ovOrigin[1] + 4096.0f / ( g_ovZoom * aspect );
+	float width = 2.0f * 4096.0f / g_ovZoom;
+	float height = 2.0f * 4096.0f / ( g_ovZoom * aspect );
+	if( g_ovRotated )
+	{
+		float t = wx;
+		wx = wy;
+		wy = t;
+	}
+	*u = ( wx - left ) / width;
+	*v = ( top - wy ) / height;
+}
 
 static void LoadMapTexture( void )
 {
@@ -34,6 +95,7 @@ static void LoadMapTexture( void )
 	if( !strcmp( g_mapTexName, map ) )
 		return;
 	strncpy( g_mapTexName, map, sizeof( g_mapTexName ) - 1 );
+	LoadOverviewInfo( map );
 	g_mapTex = 0;
 	char path[80];
 	snprintf( path, sizeof( path ), "overviews/%s.bmp", map );
@@ -185,24 +247,6 @@ static void DrawMinimap( void )
 
 	int alpha = (int)CVAR_GET_FLOAT( "cl_minimap_alpha" );
 	FillRGBA( x, y, size, size, 0, 0, 0, alpha );
-	if( g_mapTex && CVAR_GET_FLOAT( "cl_minimap_mode" ) != 0.0f )
-	{
-		gRenderAPI.GL_SelectTexture( 0 );
-		gRenderAPI.GL_Bind( 0, g_mapTex );
-		gEngfuncs.pTriAPI->RenderMode( kRenderTransTexture );
-		gEngfuncs.pTriAPI->Color4ub( 255, 255, 255, alpha );
-		gEngfuncs.pTriAPI->Begin( TRI_QUADS );
-		gEngfuncs.pTriAPI->TexCoord2f( 0, 0 );
-		gEngfuncs.pTriAPI->Vertex3f( x, y, 0 );
-		gEngfuncs.pTriAPI->TexCoord2f( 1, 0 );
-		gEngfuncs.pTriAPI->Vertex3f( x + size, y, 0 );
-		gEngfuncs.pTriAPI->TexCoord2f( 1, 1 );
-		gEngfuncs.pTriAPI->Vertex3f( x + size, y + size, 0 );
-		gEngfuncs.pTriAPI->TexCoord2f( 0, 1 );
-		gEngfuncs.pTriAPI->Vertex3f( x, y + size, 0 );
-		gEngfuncs.pTriAPI->End();
-	}
-
 	cl_entity_t *local = gEngfuncs.GetLocalPlayer();
 	if( !local )
 		return;
@@ -210,6 +254,36 @@ static void DrawMinimap( void )
 	if( zoom < 0.2f ) zoom = 0.2f;
 	int rotate = CVAR_GET_FLOAT( "cl_minimap_rotate" ) != 0.0f;
 	float yaw = local->angles[1] * 3.14159265f / 180.0f;
+	float scale = zoom * 0.04f;
+
+	if( g_mapTex && CVAR_GET_FLOAT( "cl_minimap_mode" ) != 0.0f )
+	{
+		gRenderAPI.GL_SelectTexture( 0 );
+		gRenderAPI.GL_Bind( 0, g_mapTex );
+		gEngfuncs.pTriAPI->RenderMode( kRenderTransTexture );
+		gEngfuncs.pTriAPI->Color4ub( 255, 255, 255, alpha );
+		gEngfuncs.pTriAPI->Begin( TRI_QUADS );
+		const int corners[4][2] = { { 0, 0 }, { size, 0 }, { size, size }, { 0, size } };
+		for( int c = 0; c < 4; c++ )
+		{
+			float sx = (float)corners[c][0] - size * 0.5f;
+			float sy = size * 0.5f - (float)corners[c][1];
+			float dx = sx / scale;
+			float dy = sy / scale;
+			if( rotate )
+			{
+				float rx = dx * cosf( yaw ) - dy * sinf( yaw );
+				float ry = dx * sinf( yaw ) + dy * cosf( yaw );
+				dx = rx;
+				dy = ry;
+			}
+			float u, v;
+			WorldToOverview( local->origin[0] + dx, local->origin[1] + dy, &u, &v );
+			gEngfuncs.pTriAPI->TexCoord2f( u, v );
+			gEngfuncs.pTriAPI->Vertex3f( x + corners[c][0], y + corners[c][1], 0 );
+		}
+		gEngfuncs.pTriAPI->End();
+	}
 	int enemiesAlways = CVAR_GET_FLOAT( "cl_minimap_enemies" ) != 0.0f;
 	int icon = (int)CVAR_GET_FLOAT( "cl_minimap_icon_size" );
 	if( icon < 2 ) icon = 2;
@@ -423,7 +497,7 @@ void CsdroidFeatures_Draw( void )
 	char line[96];
 	int y = 80;
 	FillRGBA( 8, 72, 420, 150, 0, 0, 0, 160 );
-	CsdroidDebugLine( y, "client build phone-fix-3" ); y += 16;
+	CsdroidDebugLine( y, "client build phone-fix-4" ); y += 16;
 	snprintf( line, sizeof( line ), "xh %.0f minimap %.0f tracer %.0f weather %.0f",
 		CVAR_GET_FLOAT( "cl_xh" ), CVAR_GET_FLOAT( "cl_minimap" ),
 		CVAR_GET_FLOAT( "cl_tracer" ), CVAR_GET_FLOAT( "cl_weather_fx" ) );
@@ -605,8 +679,32 @@ static void DrawCrosshairShape( void )
 	int a = (int)CVAR_GET_FLOAT( "cl_xh_a" );
 	if( len < 1 ) len = 1;
 	if( thick < 1 ) thick = 1;
-	if( style == 2 )
-		gap += (int)( gHUD.m_flTime * 0 ) + (int)CVAR_GET_FLOAT( "cl_xh_dyn" );
+	if( style != 3 && style != 4 && CVAR_GET_FLOAT( "cl_xh_dyn" ) != 0.0f )
+	{
+		static float lastX, lastY, lastTime;
+		cl_entity_t *local = gEngfuncs.GetLocalPlayer();
+		float now = gEngfuncs.GetClientTime();
+		float speed = 0.0f;
+		if( local && lastTime > 0.0f && now > lastTime )
+		{
+			float dx = local->origin[0] - lastX;
+			float dy = local->origin[1] - lastY;
+			speed = sqrtf( dx * dx + dy * dy ) / ( now - lastTime );
+		}
+		if( local )
+		{
+			lastX = local->origin[0];
+			lastY = local->origin[1];
+			lastTime = now;
+		}
+		gap += (int)( speed * 0.015f );
+		if( !( g_iPlayerFlags & FL_ONGROUND ) )
+			gap += 6;
+		if( gHUD.m_iKeyBits & IN_ATTACK )
+			gap += 4;
+		if( gap > 40 )
+			gap = 40;
+	}
 	int cx = ScreenWidth / 2;
 	int cy = ScreenHeight / 2;
 	int outline = CVAR_GET_FLOAT( "cl_xh_outline" ) != 0.0f;

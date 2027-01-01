@@ -120,7 +120,7 @@ static void CmdOpenSettings( void )
 
 static void CmdStatus( void )
 {
-	gEngfuncs.Con_Printf( "client build phone-fix-3\n" );
+	gEngfuncs.Con_Printf( "client build phone-fix-4\n" );
 	gEngfuncs.Con_Printf( "cl_xh %.0f cl_minimap %.0f cl_tracer %.0f cl_weather_fx %.0f\n",
 		CVAR_GET_FLOAT( "cl_xh" ), CVAR_GET_FLOAT( "cl_minimap" ),
 		CVAR_GET_FLOAT( "cl_tracer" ), CVAR_GET_FLOAT( "cl_weather_fx" ) );
@@ -216,7 +216,7 @@ float Csdroid_Fov( int currentFov )
 	// so a wide phone shows more of the map without crushing the vertical view.
 	float hfov = 2.0f * atanf( tanf( vfov * (float)M_PI / 360.0f ) * aspect ) * 180.0f / (float)M_PI;
 	if( hfov < 75.0f ) hfov = 75.0f;
-	if( hfov > 120.0f ) hfov = 120.0f;
+	if( hfov > 150.0f ) hfov = 150.0f;
 	return hfov;
 }
 
